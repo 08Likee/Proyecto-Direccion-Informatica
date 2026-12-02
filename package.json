@@ -1,0 +1,32 @@
+{
+  "name": "direccion-informatica",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:integration:acceso": "node --test tests/acceso.integration.mjs",
+    "test:integration:credencial": "node --experimental-strip-types --test tests/credencial.integration.mjs",
+    "test:integration:roles": "node --test tests/roles.integration.mjs",
+    "test:integration:cuentas": "node --test tests/staff.integration.mjs",
+    "test:integration:invitaciones": "node --test tests/invitations.integration.mjs",
+    "test:integration:correspondencia": "node --test tests/correspondencia.integration.mjs",
+    "test:integration:solicitudes": "node --test tests/solicitudes.integration.mjs",
+    "test:integration:servicios": "node --test tests/institucional.integration.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.1",
+    "@axe-core/playwright": "^4.10.2"
+  }
+}
