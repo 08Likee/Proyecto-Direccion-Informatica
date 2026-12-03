@@ -1,9 +1,12 @@
+export interface AdjuntoPublico { id:string; nombre:string; tamano:string; mime:string; }
 export interface PublicacionPublica {
   id: string;
   tipo: string;
   titulo: string;
   contenido: string | null;
   fechaPublicacion: string;
+  portada?: AdjuntoPublico | null;
+  adjuntos?: AdjuntoPublico[];
 }
 export const CATEGORIAS = ['COMUNICADO', 'CRONOGRAMA', 'EVENTO', 'TALLER', 'LISTADO_RESULTADOS'] as const;
 export function idValido(value: string): boolean {

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 // Development-only mailbox, outside the repository. No network delivery.
 export const betaMailboxEnabled=()=>process.env.DI_BETA_MAIL_CAPTURE==='1';
 export const betaMailboxDirectory=()=>join(homedir(),'.di-beta-mail');
-export async function captureBetaMail(message:{correo:string;tipo:'ACTIVACION'|'RECUPERACION';token:string},directory=betaMailboxDirectory()){
+export async function captureBetaMail(message:{correo:string;tipo:'ACTIVACION'|'RECUPERACION'|'VERIFICACION_CORREO';token:string},directory=betaMailboxDirectory()){
  if(!betaMailboxEnabled())throw new Error('Buzón beta deshabilitado');
  const url=new URL('http://127.0.0.1:5173/');
  url.hash=new URLSearchParams({flujo:message.tipo,token:message.token}).toString();

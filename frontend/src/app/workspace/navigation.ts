@@ -32,7 +32,7 @@ export function canOpen(screen:Screen, rights:Rights):boolean {
  if(screen==='studentProcedures')return rights.permisos.includes('SOL_TRAMITES_CONSULTAR_BETA');
  if(screen==='notifications')return rights.permisos.includes('AVISOS_PROPIOS_BETA');
  if(screen==='publications')return rights.permisos.includes('PUBLICACIONES_CONSULTAR_BETA');
- if(screen==='audit')return rights.permisos.includes('CU04_CONSULTAR_AUDITORIA_M01_BETA');
+ if(screen==='audit')return ['M01','M02','M04'].some(m=>rights.permisos.includes('CU04_CONSULTAR_AUDITORIA_'+m+'_BETA'));
  // El catálogo futuro es informativo y visible solo al Director; no equivale a permisos operativos.
  return rights.roles.includes('DIRECTOR')&&packages.some(p=>p.id===screen);
 }

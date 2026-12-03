@@ -19,10 +19,10 @@ export class DatabaseService implements OnModuleDestroy {
     try { return (await this.pool.query<T>(sql, parameters)).rows; }
     catch { throw new ServiceUnavailableException('Contenido temporalmente no disponible'); }
   }
-  async checkConnection(): Promise<void> {
-    if (!this.pool) { console.warn('[DB-BETA] etapa=inicio_portal codigo=URL_AUSENTE'); return; }
+  async checkConnection(strict=false): Promise<void> {
+    if (!this.pool) { console.warn('[DB-BETA] etapa=inicio_portal codigo=URL_AUSENTE'); if(strict)throw new Error('Conexion de aceptacion ausente'); return; }
     try { await this.pool.query('SELECT 1'); console.info('[DB-BETA] etapa=inicio_portal codigo=OK'); }
-    catch (error) { console.error(databaseDiagnostic('inicio_portal',error)); }
+    catch (error) { console.error(databaseDiagnostic('inicio_portal',error)); if(strict)throw error; }
   }
   async onModuleDestroy() { await this.pool?.end(); }
 }

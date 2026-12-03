@@ -1,20 +1,25 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { photoMime, photoMetadata } from './photo.model';
+import { PrivateFiles } from '../../../infrastructure/storage/private-files';
+import { parseEmailChange, parseEmailVerification, EMAIL_SECONDS, EMAIL_TOKEN } from './email.model';
+import { parseTransfer, transferRequiresDirector } from './transfer.model';
+import { BadRequestException, NotFoundException, ConflictException, ForbiddenException, HttpException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { databaseDiagnostic } from '../../../infrastructure/database/database-diagnostic';
 import { AccessRepository, Perfil } from '../data/access.repository';
 import { bearer, cambioCredencial, crearHash, correoValido, credencialValida, idiomaValido, LimiteIntentos, nombreValido, nuevaCredencialValida, nuevoToken, objetoExacto, SESSION_SECONDS, temaValido, tokenHash, verificarHash } from './access.model';
 import { accountFilters, canReadAccounts } from './access.model';
-import { auditFilters, auditId, canReadAudit } from './audit.model';
+import { auditFilters, auditId, canReadAudit, auditScopes } from './audit.model';
 import { canAdminRoles, parseRoleCreate, parseRolePermissions, roleId, samePermissions, allowedPermissions, editableRole } from './roles.model';
 import { canWriteStaff, staffId, parseStaffChange, sameStaff, assignableRoles, ROLE_WRITE } from './staff.model';
 import { parseNewStaff, confirmed, parseRecovery, parseRedemption, invitationSeconds, type InvitationType } from './invitation.model';
-import { betaMailboxEnabled, captureBetaMail } from '../../../infrastructure/mail/beta-mail';
+import { securityMailAvailable, deliverSecurityMail, type SecurityDelivery } from '../../../infrastructure/mail/security-mail';
 @Injectable()
 export class AccessService {
   private readonly limit = new LimiteIntentos();
   private readonly passwordLimit = new LimiteIntentos();
   private readonly ipLimit = new LimiteIntentos(30);
   private active=0;
+  private readonly photos=new PrivateFiles();
   private readonly invitationLimit=new LimiteIntentos(4);
   private readonly redemptionLimit=new LimiteIntentos(12);
   constructor(private readonly repo:AccessRepository) {}
@@ -83,16 +88,17 @@ export class AccessService {
     return this.own(header,async(c,p)=>{
       if(!canReadAudit(p))throw new ForbiddenException('Operación no autorizada');
       const f=auditFilters(query);if(!f)throw new BadRequestException('Filtros inválidos');
-      const actores=await this.repo.auditActors(c);
+      const scopes=auditScopes(p);if(f.modulo&&!scopes.some(m=>m===f.modulo))throw new ForbiddenException('Ámbito no autorizado');
+      const actores=await this.repo.auditActors(c,scopes);
       if(f.actor&&f.actor!=='DESCONOCIDO'&&!actores.some(a=>a.id===f.actor))throw new BadRequestException('Filtro no disponible');
-      return {...await this.repo.auditEvents(c,f),actores};
+      return {...await this.repo.auditEvents(c,f,scopes),actores,modulos:scopes};
     });
   }
   detalleAuditoria(header:unknown,id:unknown) {
     return this.own(header,async(c,p)=>{
       if(!canReadAudit(p))throw new ForbiddenException('Operación no autorizada');
       if(!auditId(id))throw new BadRequestException('Identificador inválido');
-      const evento=await this.repo.auditEvent(c,id);
+      const evento=await this.repo.auditEvent(c,id,auditScopes(p));
       if(!evento)throw new ForbiddenException('Evento no disponible');
       await this.repo.auditDetailAccess(c,p.id,id);
       return evento;
@@ -164,42 +170,44 @@ export class AccessService {
     await this.repo.auditStaff(c,p.id,id,action,actual,after);return {actualizada:true};
   });}
 
-  private async deliverInvitation(id:string,correo:string,tipo:InvitationType,token:string,actor:string|null){
-    let captured=false;
-    try { await captureBetaMail({correo,tipo,token});captured=true; }
-    catch { console.warn('[DB-BETA] etapa=buzon_local codigo=CAPTURA_FALLIDA'); }
+  private async deliverInvitation(id:string,correo:string,tipo:InvitationType|typeof EMAIL_TOKEN,token:string,actor:string|null){
+    // Revalidar el enlace y su destino antes de entregarlo. No almacenar el token en claro.
+    const hash=tokenHash(token);
+    if(!await this.tx(c=>this.repo.invitationDeliverable(c,id,correo,tipo,hash)))return 'FALLIDA';
+    const result:SecurityDelivery=await deliverSecurityMail({correo,tipo,token});
     await this.tx(async c=>{
-      if(!captured)await this.repo.revokeInvitation(c,tokenHash(token));
-      await this.repo.auditInvitation(c,id,actor,tipo,captured);
+      if(result==='FALLIDA'||result==='INCIERTA')await this.repo.revokeInvitation(c,hash);
+      await this.repo.auditInvitation(c,id,actor,tipo,result);
     });
-    return captured;
+    return result;
   }
   createStaff(header:unknown,body:unknown){
     return this.own(header,async(c,p)=>{
       if(!canWriteStaff(p))throw new ForbiddenException('Operación no autorizada');
       const data=parseNewStaff(body);if(!data)throw new BadRequestException('Datos de alta no válidos');
-      if(!betaMailboxEnabled())throw new ServiceUnavailableException('Buzón local no configurado');
+      if(!securityMailAvailable())throw new ServiceUnavailableException('Canal de seguridad no configurado');
       if(!assignableRoles([data.rol],await this.repo.staffRoles(c)))throw new BadRequestException('Rol no asignable');
       let id:string;try{id=await this.repo.createStaff(c,data);}catch(e){if((e as {code?:string})?.code==='23505')throw new ConflictException('Correo o identificador ya registrado');throw e;}
       const token=nuevoToken();await this.repo.issueInvitation(c,id,data.correo,'ACTIVACION',tokenHash(token),invitationSeconds('ACTIVACION'));
       await this.repo.auditStaff(c,p.id,id,'CREAR_CUENTA',null,{...data,estado:'PENDIENTE_ACTIVACION'});
       return {id,correo:data.correo,token,actor:p.id};
-    }).then(async r=>({id:r.id,estado:'PENDIENTE_ACTIVACION',invitacion:await this.deliverInvitation(r.id,r.correo,'ACTIVACION',r.token,r.actor)?'CAPTURADA_LOCAL':'FALLIDA'}));
+    }).then(async r=>({id:r.id,estado:'PENDIENTE_ACTIVACION',invitacion:await this.deliverInvitation(r.id,r.correo,'ACTIVACION',r.token,r.actor)}));
   }
   resendInvitation(header:unknown,id:unknown,body:unknown){
     return this.own(header,async(c,p)=>{
       if(!canWriteStaff(p))throw new ForbiddenException('Operación no autorizada');
       if(!staffId(id)||!confirmed(body))throw new BadRequestException('Confirmación requerida');
-      if(!betaMailboxEnabled())throw new ServiceUnavailableException('Buzón local no configurado');
+      if(!securityMailAvailable())throw new ServiceUnavailableException('Canal de seguridad no configurado');
       if(!this.invitationLimit.admitir('inv:'+id))throw new HttpException('Demasiados intentos',429);
       const account=await this.repo.invitationAccount(c,'id',id);if(!account||account.estado!=='PENDIENTE_ACTIVACION')throw new ConflictException('Cuenta no pendiente');
       const token=nuevoToken();await this.repo.issueInvitation(c,id,account.correo,'ACTIVACION',tokenHash(token),invitationSeconds('ACTIVACION'));
       return {id,correo:account.correo,token,actor:p.id};
-    }).then(async r=>({id:r.id,invitacion:await this.deliverInvitation(r.id,r.correo,'ACTIVACION',r.token,r.actor)?'CAPTURADA_LOCAL':'FALLIDA'}));
+    }).then(async r=>({id:r.id,invitacion:await this.deliverInvitation(r.id,r.correo,'ACTIVACION',r.token,r.actor)}));
   }
   async recoverAccess(body:unknown,ip:string){
+    const start=performance.now();
     const correo=parseRecovery(body);if(!correo)throw new BadRequestException('Solicitud inválida');
-    if(!betaMailboxEnabled())throw new ServiceUnavailableException('Buzón local no configurado');
+    if(!securityMailAvailable())throw new ServiceUnavailableException('Canal de seguridad no configurado');
     if(!this.invitationLimit.admitir('ip:'+ip)||!this.invitationLimit.admitir('rec:'+tokenHash(correo)))throw new HttpException('Demasiados intentos',429);
     const r=await this.tx(async c=>{
       const account=await this.repo.invitationAccount(c,'correo',correo);if(!account||account.estado!=='ACTIVA'||!account.verificado)return;
@@ -207,6 +215,8 @@ export class AccessService {
       return {id:account.id,correo:account.correo,token};
     });
     if(r){try{await this.deliverInvitation(r.id,r.correo,'RECUPERACION',r.token,null);}catch{console.warn('[DB-BETA] etapa=auditar_recuperacion codigo=FALLO');}}
+    // El canal remoto puede tardar varios segundos. Reducir diferencias observables entre cuentas.
+    if(process.env.DI_BETA_SECURITY_MAIL==='1')await new Promise<void>(resolve=>setTimeout(resolve,Math.max(0,10000-(performance.now()-start))));
     return {solicitudRecibida:true};
   }
   async redeemAccess(body:unknown,ip:string){
@@ -224,5 +234,72 @@ export class AccessService {
       return {actualizada:true};
     }finally{this.active--;}
   }
+
+  transferencias(header:unknown){return this.own(header,async(c,_p,hash)=>this.repo.consultarTransferencias(c,hash));}
+  async operarTransferencia(header:unknown,body:unknown){
+    const data=parseTransfer(body);if(!data)throw new BadRequestException('Solicitud de transferencia no válida');
+    const result=await this.own(header,async(c,p,hash)=>{
+      if(transferRequiresDirector(data.operacion)&&!canAdminRoles(p))throw new ForbiddenException('Operación no autorizada');
+      if(!this.passwordLimit.admitir(p.id)||this.active>=4)throw new HttpException('Demasiados intentos; reintente más tarde',429);
+      this.active++;
+      try{
+        if(!await verificarHash(data.actual,await this.repo.hashActual(c,p.id))){await this.repo.auditar(c,'TRANSFERENCIA_IDENTIDAD_FALLIDA','FALLIDO',p.id,'CU02_ROLES_BETA');return null;}
+        try{return await this.repo.operarTransferencia(c,hash,data.operacion,data.id,data.correo,data.motivo);}
+        catch(e){const code=(e as {code?:string})?.code;if(code==='42501')throw new ForbiddenException('Operación no autorizada');if(code==='23505'||code==='23514'||code==='23P01')throw new ConflictException('Transferencia no vigente o incompatible; vuelva a consultar');throw e;}
+      }finally{this.active--;}
+    });
+    if(!result)throw new ForbiddenException('No se pudo verificar la contraseña actual');return result;
+  }
+
+  async changeEmail(header:unknown,id:unknown,body:unknown){
+    const data=parseEmailChange(body);if(!staffId(id)||!data)throw new BadRequestException('Datos de rectificación inválidos');
+    const result=await this.own(header,async(c,p)=>{
+      if(!canReadAccounts(p)||!canWriteStaff(p))throw new ForbiddenException('Operación no autorizada');
+      const actual=await this.repo.staffSnapshot(c,id);if(!actual||actual.estado==='INACTIVA')throw new ConflictException('Cuenta no disponible para rectificación');
+      if(actual.correo!==data.anterior||actual.correoPendiente!==data.pendiente)throw new ConflictException('El correo cambió; volver a consultar');
+      if(!this.invitationLimit.admitir('email:'+p.id))throw new HttpException('Demasiados intentos',429);
+      if(data.operacion==='CANCELAR'){
+        if(actual.estado!=='ACTIVA')throw new ConflictException('No existe verificación pendiente');
+        await this.repo.setPendingEmail(c,id,null);await this.repo.auditStaff(c,p.id,id,'CANCELAR_CORREO',{correo:actual.correo,pendiente:actual.correoPendiente},{pendiente:null,motivo:data.motivo});return {cancelada:true as const};
+      }
+      if(!securityMailAvailable())throw new ServiceUnavailableException('Canal de seguridad no configurado');
+      const token=nuevoToken(),tipo=actual.estado==='PENDIENTE_ACTIVACION'?'ACTIVACION':EMAIL_TOKEN;
+      try{
+        if(tipo==='ACTIVACION')await this.repo.correctPendingActivation(c,id,data.correo);else await this.repo.setPendingEmail(c,id,data.correo);
+        await this.repo.issueInvitation(c,id,data.correo,tipo,tokenHash(token),EMAIL_SECONDS);
+      }catch(e){if((e as {code?:string})?.code==='23505')throw new ConflictException('Correo registrado o reservado por otra cuenta');throw e;}
+      await this.repo.auditStaff(c,p.id,id,'SOLICITAR_CORREO',{correo:actual.correo,pendiente:actual.correoPendiente},{correo:data.correo,motivo:data.motivo,tipo});
+      return {cancelada:false,id,correo:data.correo,tipo,token,actor:p.id} as const;
+    });
+    if(result.cancelada)return {cancelada:true};
+    const delivery=await this.deliverInvitation(result.id,result.correo,result.tipo,result.token,result.actor);
+    return {cancelada:false,invitacion:delivery};
+  }
+  async verifyEmail(body:unknown,ip:string){
+    const data=parseEmailVerification(body);if(!data)throw new BadRequestException('Datos de verificación inválidos');
+    if(!this.redemptionLimit.admitir(ip)||!this.passwordLimit.admitir('correo:'+tokenHash(data.correo))||this.active>=4)throw new HttpException('Demasiados intentos',429);
+    this.active++;
+    try{
+      const ok=await this.tx(async c=>{
+        const account=await this.repo.emailVerificationAccount(c,tokenHash(data.token),data.correo);
+        if(!await verificarHash(data.contrasena,account?.hash??null)||!account)return false;
+        if(!await this.repo.confirmEmail(c,account.id,account.tokenId,data.correo))return false;
+        await this.repo.auditStaff(c,account.id,account.id,'CONFIRMAR_CORREO',{correo:account.anterior},{correo:data.correo});return true;
+      });
+      if(!ok)throw new BadRequestException('Enlace o credencial inválidos');return {actualizada:true,requiereInicioSesion:true};
+    }finally{this.active--;}
+  }
+
+  ownPhoto(header:unknown){return this.own(header,async(c,p)=>{
+    const meta=photoMetadata(await this.repo.photoReference(c,p.id));if(!meta)throw new NotFoundException('Fotografía no disponible');
+    const bytes=await this.photos.read(meta);if(photoMime(bytes)!==meta.mime)throw new ServiceUnavailableException('Fotografía no disponible');return {bytes,mime:meta.mime};
+  });}
+  savePhoto(header:unknown,confirmed:unknown,bytes:unknown){return this.own(header,async(c,p)=>{
+    const mime=photoMime(bytes);if(confirmed!=='1'||!mime||!Buffer.isBuffer(bytes))throw new BadRequestException('Formato, tamaño o confirmación no válidos');
+    const meta=await this.photos.save(bytes);await this.repo.setPhotoReference(c,p.id,JSON.stringify({...meta,mime}));await this.repo.auditar(c,'CAMBIO_FOTOGRAFIA','EXITOSO',p.id);return {actualizada:true};
+  });}
+  removePhoto(header:unknown,body:unknown){if(!confirmed(body))throw new BadRequestException('Confirmación requerida');return this.own(header,async(c,p)=>{
+    if(await this.repo.photoReference(c,p.id)){await this.repo.setPhotoReference(c,p.id,null);await this.repo.auditar(c,'RETIRAR_FOTOGRAFIA','EXITOSO',p.id);}return {actualizada:true};
+  });}
 
 }

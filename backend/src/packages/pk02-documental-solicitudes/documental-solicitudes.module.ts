@@ -6,5 +6,8 @@ import { CorrespondenciaController } from './presentation/correspondencia.contro
 import { SolicitudesRepository } from './data/solicitudes.repository';
 import { SolicitudesService } from './business/solicitudes.service';
 import { SolicitudesController } from './presentation/solicitudes.controller';
-@Module({imports:[UsuariosSeguridadModule],providers:[CorrespondenciaRepository,CorrespondenciaService,SolicitudesRepository,SolicitudesService],controllers:[CorrespondenciaController,SolicitudesController]})
+import { ArchivosRepository } from './data/archivos.repository';
+import { ArchivosService } from './business/archivos.service';
+import { ArchivosController } from './presentation/archivos.controller';
+@Module({imports:[UsuariosSeguridadModule],providers:[CorrespondenciaRepository,CorrespondenciaService,SolicitudesRepository,SolicitudesService,ArchivosRepository,ArchivosService],controllers:[CorrespondenciaController,SolicitudesController,ArchivosController]})
 export class DocumentalSolicitudesModule {}

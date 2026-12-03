@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Headers, HttpCode, Ip, Patch, Post, Query, Param } from '@nestjs/common';
+import { Body, Controller, StreamableFile, Get, Header, Headers, HttpCode, Ip, Patch, Post, Query, Param } from '@nestjs/common';
 import { AccessService } from '../business/access.service';
 @Controller('cuenta')
 export class AccessController {
@@ -24,5 +24,15 @@ export class AccessController {
   @Post('administracion/:id/invitacion') @HttpCode(200) @Header('Cache-Control','no-store') invitar(@Headers('authorization') auth:unknown,@Param('id') id:string,@Body() body:unknown){return this.service.resendInvitation(auth,id,body);}
   @Post('recuperacion') @HttpCode(200) @Header('Cache-Control','no-store') recuperar(@Body() body:unknown,@Ip() ip:string){return this.service.recoverAccess(body,ip);}
   @Post('credencial-inicial') @HttpCode(200) @Header('Cache-Control','no-store') canjear(@Body() body:unknown,@Ip() ip:string){return this.service.redeemAccess(body,ip);}
+
+  @Get('transferencias') @Header('Cache-Control','no-store') transferencias(@Headers('authorization') auth:unknown){return this.service.transferencias(auth);}
+  @Post('transferencias') @HttpCode(200) @Header('Cache-Control','no-store') operarTransferencia(@Headers('authorization') auth:unknown,@Body() body:unknown){return this.service.operarTransferencia(auth,body);}
+
+  @Post('administracion/:id/correo') @HttpCode(200) @Header('Cache-Control','no-store') rectificarCorreo(@Headers('authorization') auth:unknown,@Param('id') id:string,@Body() body:unknown){return this.service.changeEmail(auth,id,body);}
+  @Post('verificar-correo') @HttpCode(200) @Header('Cache-Control','no-store') verificarCorreo(@Body() body:unknown,@Ip() ip:string){return this.service.verifyEmail(body,ip);}
+
+  @Get('perfil/fotografia') @Header('Cache-Control','no-store') @Header('X-Content-Type-Options','nosniff') async fotografia(@Headers('authorization') auth:unknown){const photo=await this.service.ownPhoto(auth);return new StreamableFile(photo.bytes,{type:photo.mime,length:photo.bytes.length});}
+  @Post('perfil/fotografia') @HttpCode(200) @Header('Cache-Control','no-store') subirFotografia(@Headers('authorization') auth:unknown,@Headers('x-beta-confirmado') confirm:unknown,@Body() bytes:unknown){return this.service.savePhoto(auth,confirm,bytes);}
+  @Post('perfil/fotografia/retirar') @HttpCode(200) @Header('Cache-Control','no-store') retirarFotografia(@Headers('authorization') auth:unknown,@Body() body:unknown){return this.service.removePhoto(auth,body);}
 
 }

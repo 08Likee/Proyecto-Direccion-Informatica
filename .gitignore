@@ -7,3 +7,8 @@ coverage/
 playwright-report/
 test-results/
 *.log
+
+# Local private data and backups (never version)
+.di-beta-archivos/
+.di-beta-mail/
+*.backup

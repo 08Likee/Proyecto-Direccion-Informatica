@@ -9,7 +9,7 @@ export const correoValido = (x: unknown): x is string => typeof x === 'string' &
 export const credencialValida = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && Buffer.byteLength(x, 'utf8') <= 1024;
 export const nombreValido = (x: unknown): x is string => typeof x === 'string' && x.length <= 120 && /^[\p{L}][\p{L}\p{M}]*(?:[ '\u2019-][\p{L}][\p{L}\p{M}]*)*$/u.test(x.trim());
 export const idiomaValido = (x: unknown): x is 'es'|'en' => x === 'es' || x === 'en';
-export const temaValido = (x: unknown): x is 'CLARO'|'OSCURO'|'AUTOMATICO' => x === 'CLARO' || x === 'OSCURO' || x === 'AUTOMATICO';
+export const temaValido = (x: unknown): x is 'CLARO'|'OSCURO'|'AZUL_MARINO'|'AUTOMATICO' => x === 'CLARO' || x === 'OSCURO' || x === 'AZUL_MARINO' || x === 'AUTOMATICO';
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export const nuevoToken = () => randomBytes(32).toString('base64url');
 export function bearer(header: unknown): string | undefined {

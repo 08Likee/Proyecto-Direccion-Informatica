@@ -1,13 +1,24 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ArchivosRepository } from '../data/archivos.repository';
+import { ARCHIVO_CORRESPONDENCIA,detectarArchivo,leerNombre,leerDatosAlta } from './archivos.model';
 import { AccessService } from '../../pk01-usuarios-seguridad/business/access.service';
 import { CorrespondenciaRepository } from '../data/correspondencia.repository';
-import { READ,WRITE,FOLLOW,parseFilters,parseCreate,idValid,parseAction,sameIds,actionAllowed } from './correspondencia.model';
+import { READ,WRITE,FOLLOW,CORRECT,parseCorrection,correctionCurrent,parseFilters,parseCreate,idValid,parseAction,sameIds,actionAllowed } from './correspondencia.model';
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 @Injectable()
 export class CorrespondenciaService {
- constructor(private readonly access:AccessService,private readonly repo:CorrespondenciaRepository){}
+ constructor(private readonly access:AccessService,private readonly repo:CorrespondenciaRepository,private readonly files:ArchivosRepository){}
  list(auth:unknown,query:unknown){return this.access.withPermission(auth,[READ],async(c,actor)=>{const f=parseFilters(query);if(!f)throw new BadRequestException('Filtros inválidos');const r=await this.repo.list(c,f);await this.repo.audit(c,actor,null,'CONSULTAR_CORRESPONDENCIA');return r;});}
  detail(auth:unknown,id:unknown){return this.access.withPermission(auth,[READ],async(c,actor)=>{if(!idValid(id))throw new BadRequestException('Identificador inválido');const record=await this.repo.record(c,id);if(!record)throw new NotFoundException('Registro no disponible');const actions=await this.repo.actions(c,id);await this.repo.audit(c,actor,id,'CONSULTAR_CORRESPONDENCIA');return {registro:record,actuaciones:actions.slice(0,500),historialLimitado:actions.length>500};});}
  create(auth:unknown,body:unknown){return this.access.withPermission(auth,[READ,WRITE],async(c,actor)=>{const v=parseCreate(body);if(!v||v.fecha>today())throw new BadRequestException('Datos de correspondencia inválidos');const matches=await this.repo.matches(c,v);if(matches.length>100)throw new ConflictException('Demasiadas coincidencias; requiere revisión administrativa');if(!sameIds(matches,v.coincidencias))throw new ConflictException({message:'Revisar coincidencias antes de confirmar',coincidencias:matches});const id=await this.repo.insert(c,v);await this.repo.audit(c,actor,id,'REGISTRAR_CORRESPONDENCIA');return {id};});}
+ createDigital(auth:unknown,n:unknown,confirm:unknown,header:unknown,body:unknown){return this.access.withPermission(auth,[READ,WRITE,ARCHIVO_CORRESPONDENCIA],async(c,actor)=>{
+  const v=parseCreate(leerDatosAlta(header));const name=leerNombre(n);const doc=name&&detectarArchivo(name,body);
+  if(!v||v.fecha>today()||!doc||confirm!=='true')throw new BadRequestException('Datos o archivo digital inválidos');
+  const matches=await this.repo.matches(c,v);if(matches.length>100)throw new ConflictException('Demasiadas coincidencias; requiere revisión administrativa');
+  if(!sameIds(matches,v.coincidencias))throw new ConflictException({message:'Revisar coincidencias antes de confirmar',coincidencias:matches});
+  const id=await this.repo.insert(c,v);const archivo=await this.files.insert(c,'correspondencia',id,doc,true);
+  await this.files.audit(c,'correspondencia',actor,id,'ADJUNTAR_ARCHIVO',archivo);await this.repo.audit(c,actor,id,'REGISTRAR_CORRESPONDENCIA');return {id};
+ });}
+ correct(auth:unknown,id:unknown,body:unknown){return this.access.withPermission(auth,[READ,CORRECT],async(c,actor)=>{const v=parseCorrection(body);if(!idValid(id)||!v)throw new BadRequestException('Corrección inválida');const before=await this.repo.record(c,id);if(!before)throw new NotFoundException('Registro no disponible');if(!correctionCurrent(v.anterior,before))throw new ConflictException('El registro cambió; vuelva a consultar');const matches=await this.repo.matches(c,v.nuevos,id);if(matches.length>100)throw new ConflictException('Demasiadas coincidencias; requiere revisión administrativa');if(!sameIds(matches,v.nuevos.coincidencias))throw new ConflictException({message:'Revisar coincidencias antes de confirmar',coincidencias:matches});await this.repo.correct(c,id,v.nuevos);const after=await this.repo.record(c,id);if(!after)throw new Error('Registro no disponible');await this.repo.auditCorrection(c,actor,id,v.motivo,before,after);return {id};});}
  action(auth:unknown,id:unknown,body:unknown){return this.access.withPermission(auth,[READ,FOLLOW],async(c,actor)=>{const v=parseAction(body);if(!idValid(id)||!v||v.fecha>today())throw new BadRequestException('Actuación inválida');const main=await this.repo.record(c,id);if(!main)throw new NotFoundException('Registro no disponible');const related=v.relacionada?await this.repo.record(c,v.relacionada):undefined;if(!actionAllowed(v,main,related)||await this.repo.existingAction(c,id,v))throw new ConflictException('Actuación incompatible con el estado vigente');const actionId=await this.repo.insertAction(c,id,v);await this.repo.audit(c,actor,id,'REGISTRAR_ACTUACION_CORRESPONDENCIA');return {id:actionId};});}
 }

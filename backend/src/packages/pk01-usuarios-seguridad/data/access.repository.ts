@@ -4,10 +4,10 @@ import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { databaseDiagnostic } from '../../../infrastructure/database/database-diagnostic';
 import type { AccountFilters } from '../business/access.model';
 import type { InvitationType } from '../business/invitation.model';
-import type { AuditFilters } from '../business/audit.model';
+import type { AuditFilters, AuditScope } from '../business/audit.model';
 
-export interface Cuenta extends QueryResultRow { id: string; hash: string | null; estado: string; verificado: boolean; }
-export interface Perfil extends QueryResultRow { id: string; nombreCompleto: string; nombreVisible: string; correo: string; identificador: string; idioma: 'es'|'en'; tema: 'CLARO'|'OSCURO'|'AUTOMATICO'; roles: string[]; permisos: string[]; }
+export interface Cuenta extends QueryResultRow { id: string; correo: string; hash: string | null; estado: string; verificado: boolean; }
+export interface Perfil extends QueryResultRow { id: string; nombreCompleto: string; nombreVisible: string; correo: string; identificador: string; idioma: 'es'|'en'; tema: 'CLARO'|'OSCURO'|'AZUL_MARINO'|'AUTOMATICO'; roles: string[]; permisos: string[]; }
 @Injectable()
 export class AccessRepository implements OnModuleDestroy {
   private readonly pool?: Pool;
@@ -19,14 +19,14 @@ export class AccessRepository implements OnModuleDestroy {
     this.pool = new Pool({connectionString:url,max:4,connectionTimeoutMillis:3000,statement_timeout:5000,application_name:'di-beta-seguridad'});
     this.pool.on('error',e=>console.error(databaseDiagnostic('pool_seguridad',e)));
   }
-  async checkConnection(): Promise<void> {
-    if (!this.pool) { console.warn('[DB-BETA] etapa=inicio_seguridad codigo=URL_AUSENTE'); return; }
+  async checkConnection(strict=false): Promise<void> {
+    if (!this.pool) { console.warn('[DB-BETA] etapa=inicio_seguridad codigo=URL_AUSENTE'); if(strict)throw new Error('Conexion de aceptacion ausente'); return; }
     try { await this.pool.query('SELECT 1'); console.info('[DB-BETA] etapa=inicio_seguridad codigo=OK'); }
-    catch (error) { console.error(databaseDiagnostic('inicio_seguridad',error)); }
+    catch (error) { console.error(databaseDiagnostic('inicio_seguridad',error)); if(strict)throw error; }
   }
   private db() { if (!this.pool) { console.error('[DB-BETA] etapa=configuracion_seguridad codigo=URL_AUSENTE'); throw new ServiceUnavailableException('Acceso institucional no configurado'); } return this.pool; }
   async cuenta(correo: string): Promise<Cuenta|undefined> {
-    try { return (await this.db().query<Cuenta>(`SELECT id_cuenta::text id,hash_contrasena hash,estado_cuenta estado,correo_verificado_en IS NOT NULL verificado FROM seguridad.cuenta_personal WHERE lower(btrim(correo_institucional))=$1`,[correo])).rows[0]; }
+    try { return (await this.db().query<Cuenta>(`SELECT id_cuenta::text id,lower(btrim(correo_institucional)) correo,hash_contrasena hash,estado_cuenta estado,correo_verificado_en IS NOT NULL verificado FROM seguridad.cuenta_personal WHERE lower(btrim(correo_institucional))=$1`,[correo])).rows[0]; }
     catch (e) { console.error(databaseDiagnostic('buscar_cuenta',e)); throw new ServiceUnavailableException('Acceso institucional no disponible'); }
   }
   async tx<T>(fn: (c:PoolClient)=>Promise<T>):Promise<T> {
@@ -43,7 +43,7 @@ export class AccessRepository implements OnModuleDestroy {
     if(r.rowCount!==1) throw new Error('Catálogo de auditoría CU03 no configurado');
   }
   async abrir(c:PoolClient, cuenta:Cuenta, hash:string, seconds:number):Promise<boolean> {
-    const r=await c.query(`INSERT INTO seguridad.sesion_usuario(hash_identificador_sesion,fecha_inicio,fecha_expiracion,id_cuenta) SELECT $2,clock_timestamp(),clock_timestamp()+($3::int * interval '1 second'),id_cuenta FROM seguridad.cuenta_personal WHERE id_cuenta=$1 AND estado_cuenta='ACTIVA' AND correo_verificado_en IS NOT NULL AND hash_contrasena=$4`,[cuenta.id,hash,seconds,cuenta.hash]);
+    const r=await c.query(`INSERT INTO seguridad.sesion_usuario(hash_identificador_sesion,fecha_inicio,fecha_expiracion,id_cuenta) SELECT $2,clock_timestamp(),clock_timestamp()+($3::int * interval '1 second'),id_cuenta FROM seguridad.cuenta_personal WHERE id_cuenta=$1 AND estado_cuenta='ACTIVA' AND correo_verificado_en IS NOT NULL AND hash_contrasena=$4 AND lower(btrim(correo_institucional))=$5`,[cuenta.id,hash,seconds,cuenta.hash,cuenta.correo]);
     return r.rowCount===1;
   }
   async perfil(c:PoolClient, hash:string):Promise<Perfil|undefined> {
@@ -78,22 +78,22 @@ export class AccessRepository implements OnModuleDestroy {
       AND ($5::text IS NULL OR cp.estado_cuenta=$5) ORDER BY lower(cp.nombre_completo),cp.id_cuenta LIMIT 26 OFFSET $6`,[f.nombre,f.correo,f.identificador,f.rol,f.estado,(f.pagina-1)*25]);
     return {cuentas:result.rows.slice(0,25),pagina:f.pagina,haySiguiente:result.rows.length>25&&f.pagina<500};
   }
-  async auditActors(c:PoolClient) {
-    return (await c.query<{id:string;nombre:string}>(`SELECT DISTINCT id_cuenta_actor::text id,actor nombre FROM seguridad.v_auditoria_m01_beta WHERE id_cuenta_actor IS NOT NULL AND actor IS NOT NULL ORDER BY nombre,id LIMIT 500`)).rows;
+  async auditActors(c:PoolClient,scopes:readonly AuditScope[]) {
+    return (await c.query<{id:string;nombre:string}>(`SELECT DISTINCT id_cuenta_actor::text id,actor nombre FROM seguridad.v_auditoria_beta WHERE codigo_modulo=ANY($1::text[]) AND id_cuenta_actor IS NOT NULL AND actor IS NOT NULL ORDER BY nombre,id LIMIT 500`,[scopes])).rows;
   }
-  async auditEvents(c:PoolClient,f:AuditFilters) {
-    const result=await c.query(`SELECT id_auditoria::text id,fecha_hora fecha,id_cuenta_actor::text "idActor",actor,codigo_modulo modulo,accion,tipo_recurso recurso,resultado,canal FROM seguridad.v_auditoria_m01_beta WHERE
+  async auditEvents(c:PoolClient,f:AuditFilters,scopes:readonly AuditScope[]) {
+    const result=await c.query(`SELECT id_auditoria::text id,fecha_hora fecha,id_cuenta_actor::text "idActor",actor,codigo_modulo modulo,accion,tipo_recurso recurso,resultado,canal FROM seguridad.v_auditoria_beta WHERE codigo_modulo=ANY($10::text[]) AND
       ($1::date IS NULL OR fecha_hora >= ($1::date::timestamp AT TIME ZONE 'America/La_Paz'))
       AND ($2::date IS NULL OR fecha_hora < (($2::date+1)::timestamp AT TIME ZONE 'America/La_Paz'))
       AND ($3::text IS NULL OR ($3='DESCONOCIDO' AND id_cuenta_actor IS NULL) OR id_cuenta_actor::text=$3)
       AND ($4::text IS NULL OR codigo_modulo=$4) AND ($5::text IS NULL OR accion=$5)
       AND ($6::text IS NULL OR ($6='SIN_RECURSO' AND tipo_recurso IS NULL) OR tipo_recurso=$6)
       AND ($7::text IS NULL OR resultado=$7) AND ($8::text IS NULL OR canal=$8)
-      ORDER BY fecha_hora DESC,id_auditoria DESC LIMIT 26 OFFSET $9`,[f.desde,f.hasta,f.actor,f.modulo,f.accion,f.recurso,f.resultado,f.canal,(f.pagina-1)*25]);
+      ORDER BY fecha_hora DESC,id_auditoria DESC LIMIT 26 OFFSET $9`,[f.desde,f.hasta,f.actor,f.modulo,f.accion,f.recurso,f.resultado,f.canal,(f.pagina-1)*25,scopes]);
     return {eventos:result.rows.slice(0,25),pagina:f.pagina,haySiguiente:result.rows.length>25&&f.pagina<500};
   }
-  async auditEvent(c:PoolClient,id:string) {
-    return (await c.query(`SELECT id_auditoria::text id,fecha_hora fecha,id_cuenta_actor::text "idActor",actor,codigo_modulo modulo,accion,tipo_recurso recurso,resultado,canal FROM seguridad.v_auditoria_m01_beta WHERE id_auditoria=$1::bigint`,[id])).rows[0];
+  async auditEvent(c:PoolClient,id:string,scopes:readonly AuditScope[]) {
+    return (await c.query(`SELECT id_auditoria::text id,fecha_hora fecha,id_cuenta_actor::text "idActor",actor,codigo_modulo modulo,accion,tipo_recurso recurso,resultado,canal FROM seguridad.v_auditoria_beta WHERE id_auditoria=$1::bigint AND codigo_modulo=ANY($2::text[])`,[id,scopes])).rows[0];
   }
   async auditDetailAccess(c:PoolClient,actor:string,event:string) {
     const r=await c.query(`INSERT INTO seguridad.auditoria(accion,tipo_recurso,id_recurso,resultado,canal,fecha_hora,id_cuenta_actor,id_funcionalidad) SELECT 'CONSULTAR_DETALLE_AUDITORIA','AUDITORIA',$2,'EXITOSO','WEB',clock_timestamp(),$1::bigint,id_funcionalidad FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU04_AUDITORIA_BETA'`,[actor,event]);
@@ -122,7 +122,7 @@ export class AccessRepository implements OnModuleDestroy {
   }
 
   async staffSnapshot(c:PoolClient,id:string) {
-    return (await c.query<{identificador:string;estado:string;roles:string[];protegido:boolean}>(`SELECT cp.identificador_personal identificador,cp.estado_cuenta estado,
+    return (await c.query<{identificador:string;estado:string;roles:string[];protegido:boolean;correo:string;correoPendiente:string|null}>(`SELECT cp.identificador_personal identificador,cp.estado_cuenta estado,lower(btrim(cp.correo_institucional)) correo,cp.correo_pendiente_verificacion "correoPendiente",
       ARRAY(SELECT r.codigo_rol FROM seguridad.asignacion_rol a JOIN seguridad.rol r USING(id_rol) WHERE a.id_cuenta=cp.id_cuenta AND a.fecha_inicio<=clock_timestamp() AND (a.fecha_fin IS NULL OR a.fecha_fin>clock_timestamp()) ORDER BY r.codigo_rol) roles,
       EXISTS(SELECT 1 FROM seguridad.asignacion_rol a JOIN seguridad.rol r USING(id_rol) WHERE a.id_cuenta=cp.id_cuenta AND a.fecha_fin IS NULL AND r.es_protegido) protegido
       FROM seguridad.cuenta_personal cp WHERE cp.id_cuenta=$1::bigint`,[id])).rows[0];
@@ -152,7 +152,7 @@ export class AccessRepository implements OnModuleDestroy {
   async invitationAccount(c:PoolClient,where:'id'|'correo',value:string){
     return (await c.query<{id:string;correo:string;estado:string;verificado:boolean}>(`SELECT id_cuenta::text id,correo_institucional correo,estado_cuenta estado,correo_verificado_en IS NOT NULL verificado FROM seguridad.cuenta_personal WHERE ${where==='id'?'id_cuenta=$1::bigint':'lower(btrim(correo_institucional))=$1'}`,[value])).rows[0];
   }
-  async issueInvitation(c:PoolClient,id:string,correo:string,tipo:InvitationType,hash:string,seconds:number){
+  async issueInvitation(c:PoolClient,id:string,correo:string,tipo:InvitationType|'VERIFICACION_CORREO',hash:string,seconds:number){
     await c.query(`UPDATE seguridad.token_seguridad SET fecha_revocacion=greatest(clock_timestamp(),fecha_creacion) WHERE id_cuenta=$1::bigint AND tipo_token=$2 AND fecha_consumo IS NULL AND fecha_revocacion IS NULL`,[id,tipo]);
     await c.query(`INSERT INTO seguridad.token_seguridad(tipo_token,correo_destino,hash_token,fecha_creacion,fecha_expiracion,id_cuenta) VALUES($1,$2,$3,clock_timestamp(),clock_timestamp()+$4::int*interval '1 second',$5::bigint)`,[tipo,correo,hash,seconds,id]);
   }
@@ -172,9 +172,37 @@ export class AccessRepository implements OnModuleDestroy {
   }
   async revokeInvitation(c:PoolClient,hash:string){await c.query(`UPDATE seguridad.token_seguridad SET fecha_revocacion=greatest(clock_timestamp(),fecha_creacion) WHERE hash_token=$1 AND fecha_consumo IS NULL AND fecha_revocacion IS NULL`,[hash]);}
 
-  async auditInvitation(c:PoolClient,id:string,actor:string|null,tipo:InvitationType,captured:boolean){
-    const r=await c.query(`INSERT INTO seguridad.auditoria(accion,tipo_recurso,id_recurso,resultado,canal,fecha_hora,id_cuenta_actor,id_funcionalidad) SELECT $1,'CUENTA_PERSONAL',$2,$3,'WEB',clock_timestamp(),$4::bigint,id_funcionalidad FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU03_ACCESO_BETA'`,[tipo==='ACTIVACION'?'CAPTURA_INVITACION':'CAPTURA_RECUPERACION',id,captured?'EXITOSO':'FALLIDO',actor]);
+  async invitationDeliverable(c:PoolClient,id:string,correo:string,tipo:string,hash:string){
+    return !!(await c.query(`SELECT 1 FROM seguridad.token_seguridad t JOIN seguridad.cuenta_personal cp USING(id_cuenta) WHERE t.id_cuenta=$1 AND t.correo_destino=$2 AND t.tipo_token=$3 AND t.hash_token=$4 AND t.fecha_consumo IS NULL AND t.fecha_revocacion IS NULL AND t.fecha_expiracion>clock_timestamp() AND (($3='ACTIVACION' AND cp.estado_cuenta='PENDIENTE_ACTIVACION' AND cp.correo_institucional=$2) OR ($3='RECUPERACION' AND cp.estado_cuenta='ACTIVA' AND cp.correo_verificado_en IS NOT NULL AND cp.correo_institucional=$2) OR ($3='VERIFICACION_CORREO' AND cp.estado_cuenta='ACTIVA' AND cp.correo_verificado_en IS NOT NULL AND cp.correo_pendiente_verificacion=$2))`,[id,correo,tipo,hash])).rowCount;
+  }
+  async auditInvitation(c:PoolClient,id:string,actor:string|null,tipo:InvitationType|'VERIFICACION_CORREO',delivery:'CAPTURADA_LOCAL'|'ACEPTADA_PROVEEDOR'|'FALLIDA'|'INCIERTA'){
+    const accion=delivery==='CAPTURADA_LOCAL'?(tipo==='ACTIVACION'?'CAPTURA_INVITACION':tipo==='VERIFICACION_CORREO'?'CAPTURA_VERIFICACION_CORREO':'CAPTURA_RECUPERACION'):'ENTREGA_ENLACE_SEGURIDAD';
+    const r=await c.query(`INSERT INTO seguridad.auditoria(accion,tipo_recurso,id_recurso,resultado,canal,fecha_hora,id_cuenta_actor,id_funcionalidad) SELECT $1,'CUENTA_PERSONAL',$2,$3,'WEB',clock_timestamp(),$4::bigint,id_funcionalidad FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU03_ACCESO_BETA'`,[accion,id,delivery==='CAPTURADA_LOCAL'||delivery==='ACEPTADA_PROVEEDOR'?'EXITOSO':'FALLIDO',actor]);
     if(r.rowCount!==1)throw Error('Catálogo de acceso no configurado');
   }
+
+  async consultarTransferencias(c:PoolClient,hash:string){return (await c.query(`SELECT seguridad.beta_consultar_transferencias($1) resultado`,[hash])).rows[0].resultado;}
+  async operarTransferencia(c:PoolClient,hash:string,operacion:string,id:string,correo:string|null,motivo:string|null){return (await c.query(`SELECT seguridad.beta_operar_transferencia($1,$2,$3::bigint,$4,$5) resultado`,[hash,operacion,id,correo,motivo])).rows[0].resultado;}
+
+  async setPendingEmail(c:PoolClient,id:string,correo:string|null){
+    const r=await c.query(`UPDATE seguridad.cuenta_personal SET correo_pendiente_verificacion=$2 WHERE id_cuenta=$1::bigint AND estado_cuenta='ACTIVA'`,[id,correo]);if(r.rowCount!==1)throw Error('Cuenta cambio');
+    await c.query(`UPDATE seguridad.token_seguridad SET fecha_revocacion=greatest(clock_timestamp(),fecha_creacion) WHERE id_cuenta=$1::bigint AND tipo_token='VERIFICACION_CORREO' AND fecha_consumo IS NULL AND fecha_revocacion IS NULL`,[id]);
+  }
+  async correctPendingActivation(c:PoolClient,id:string,correo:string){
+    const r=await c.query(`UPDATE seguridad.cuenta_personal SET correo_institucional=$2,correo_pendiente_verificacion=NULL,correo_verificado_en=NULL WHERE id_cuenta=$1::bigint AND estado_cuenta='PENDIENTE_ACTIVACION'`,[id,correo]);if(r.rowCount!==1)throw Error('Cuenta cambio');
+    await c.query(`UPDATE seguridad.token_seguridad SET fecha_revocacion=greatest(clock_timestamp(),fecha_creacion) WHERE id_cuenta=$1::bigint AND fecha_consumo IS NULL AND fecha_revocacion IS NULL`,[id]);
+  }
+  async emailVerificationAccount(c:PoolClient,hash:string,correo:string){
+    return (await c.query<{id:string;tokenId:string;hash:string;anterior:string}>(`SELECT cp.id_cuenta::text id,t.id_token::text "tokenId",cp.hash_contrasena hash,cp.correo_institucional anterior FROM seguridad.token_seguridad t JOIN seguridad.cuenta_personal cp USING(id_cuenta) WHERE t.hash_token=$1 AND t.tipo_token='VERIFICACION_CORREO' AND t.correo_destino=$2 AND cp.correo_pendiente_verificacion=$2 AND cp.estado_cuenta='ACTIVA' AND cp.correo_verificado_en IS NOT NULL AND t.fecha_consumo IS NULL AND t.fecha_revocacion IS NULL AND t.fecha_expiracion>clock_timestamp()`,[hash,correo])).rows[0];
+  }
+  async confirmEmail(c:PoolClient,id:string,tokenId:string,correo:string){
+    const token=await c.query(`UPDATE seguridad.token_seguridad SET fecha_consumo=clock_timestamp() WHERE id_token=$1::bigint AND id_cuenta=$2::bigint AND tipo_token='VERIFICACION_CORREO' AND correo_destino=$3 AND fecha_consumo IS NULL AND fecha_revocacion IS NULL AND fecha_expiracion>clock_timestamp()`,[tokenId,id,correo]);if(token.rowCount!==1)return false;
+    const account=await c.query(`UPDATE seguridad.cuenta_personal SET correo_institucional=$2,correo_pendiente_verificacion=NULL,correo_verificado_en=greatest(clock_timestamp(),fecha_creacion) WHERE id_cuenta=$1::bigint AND estado_cuenta='ACTIVA' AND correo_pendiente_verificacion=$2`,[id,correo]);if(account.rowCount!==1)throw Error('Cuenta cambio');
+    await c.query(`UPDATE seguridad.sesion_usuario SET fecha_revocacion=greatest(clock_timestamp(),fecha_inicio),motivo_revocacion='CAMBIO_CORREO' WHERE id_cuenta=$1::bigint AND fecha_cierre IS NULL AND fecha_revocacion IS NULL`,[id]);
+    await c.query(`UPDATE seguridad.token_seguridad SET fecha_revocacion=greatest(clock_timestamp(),fecha_creacion) WHERE id_cuenta=$1::bigint AND fecha_consumo IS NULL AND fecha_revocacion IS NULL`,[id]);return true;
+  }
+
+  async photoReference(c:PoolClient,id:string){return (await c.query<{referencia:string|null}>(`SELECT referencia_fotografia referencia FROM seguridad.cuenta_personal WHERE id_cuenta=$1::bigint AND estado_cuenta='ACTIVA'`,[id])).rows[0]?.referencia??null;}
+  async setPhotoReference(c:PoolClient,id:string,referencia:string|null){const r=await c.query(`UPDATE seguridad.cuenta_personal SET referencia_fotografia=$2 WHERE id_cuenta=$1::bigint AND estado_cuenta='ACTIVA'`,[id,referencia]);if(r.rowCount!==1)throw Error('Cuenta cambio');}
 
 }

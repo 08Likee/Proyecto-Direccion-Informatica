@@ -19,5 +19,16 @@ test('correspondencia: autorización, filtros y seguimiento real',async()=>{
  const reminder=await create({...v,referencia:ref+'-R',requiereRespuesta:false});const reply=await create({...v,referencia:ref+'-A',sentido:'SALIENTE',requiereRespuesta:false});
  const action=async(tipo,relacionada)=>req(`correspondencia/${main}/actuaciones`,'POST',token,{tipo,fecha,observacion:null,relacionada,confirmado:true});
  assert.equal((await action('REITERACION',reminder)).status,201);assert.equal((await (await req('correspondencia/'+main,'GET',token)).json()).registro.situacion,'PENDIENTE');assert.equal((await action('RESPUESTA',reply)).status,201);assert.equal((await (await req('correspondencia/'+main,'GET',token)).json()).registro.situacion,'RESPONDIDA');assert.equal((await action('RESPUESTA',reply)).status,409);
+ assert.ok(perfil.permisos.includes('CU05_CORREGIR_CORRESPONDENCIA_BETA'));
+ const before=await (await req('correspondencia/'+main,'GET',token)).json();const {id:_,...anterior}=before.registro;
+ const nuevos={tipo:anterior.tipo,referencia:anterior.referencia,asunto:'PRUEBA RECTIFICADA',remitente:anterior.remitente,destinatario:anterior.destinatario,modalidad:anterior.modalidad};
+ const correction={anterior,nuevos,motivo:'Prueba automatizada sin validez institucional',confirmado:true,coincidencias:[]};
+ assert.equal((await req('correspondencia/'+main,'PATCH','',correction)).status,401);
+ assert.equal((await req('correspondencia/'+main,'PATCH',token,{...correction,confirmado:false})).status,400);
+ assert.equal((await req('correspondencia/'+main,'PATCH',token,{...correction,nuevos:{...nuevos,referencia:ref+'-R'}})).status,409);
+ assert.equal((await req('correspondencia/'+main,'PATCH',token,correction)).status,200);
+ const after=await (await req('correspondencia/'+main,'GET',token)).json();assert.equal(after.registro.asunto,nuevos.asunto);assert.equal(after.registro.situacion,'RESPONDIDA');assert.deepEqual(after.actuaciones,before.actuaciones);
+ assert.equal((await req('correspondencia/'+main,'PATCH',token,correction)).status,409);
+
  }finally{await req('cuenta/salir','POST',token);}
 });
