@@ -17,7 +17,10 @@ export function createTransferGate(max: number, maxBytes: number) {
     };
     if (typeof req.headers.authorization !== 'string' || !/^Bearer [A-Za-z0-9_-]{43}$/.test(req.headers.authorization)) { reject(401,'Autenticación requerida'); return; }
     const length = req.headers['content-length'];
-    if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > maxBytes)) { reject(413,'Archivo supera el límite permitido'); return; }
+    let path='';try{path=decodeURIComponent((req.url??'').split('?')[0]);}catch{}
+    const voice=/^\/api\/asistente\/conversaciones\/[^/]+\/voz\/transcribir\/?$/i.test(path);
+    const limit=voice?Math.min(maxBytes,2_000_000):maxBytes;
+    if ((voice&&length===undefined)||(length !== undefined && (!/^\d+$/.test(length) || Number(length) > limit))) { reject(413,'Archivo supera el límite permitido'); return; }
     if (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity') { reject(415,'Codificación no admitida'); return; }
     if (active >= max) { res.setHeader('Retry-After','5'); reject(429,'Transferencias ocupadas; vuelva a intentar'); return; }
     active++;
@@ -35,7 +38,7 @@ export function isBufferedDownload(method: string|undefined, url: string|undefin
   if (method !== 'GET' && method !== 'HEAD') return false;
   let path: string;
   try { path=decodeURIComponent((url??'').split('?')[0]); } catch { return false; }
-  return /^\/api\/(?:archivos\/[^/]+\/[^/]+\/[^/]+|(?:servicios\/)?publicaciones\/[^/]+\/adjuntos\/[^/]+|cuenta\/perfil\/fotografia)\/?$/i.test(path);
+  return /^\/api\/(?:asistente\/conversaciones\/[^/]+\/mensajes\/[^/]+\/documento\/[^/]+|importaciones\/[^/]+\/fuente|archivos\/[^/]+\/[^/]+\/[^/]+|(?:profesionales|docentes|eventos|ambientes\/solicitudes|antecedentes\/(?:titulacion|investigacion))\/[^/]+\/archivos\/[^/]+|poa\/[^/]+\/(?:fuente\/[^/]+|actividades\/[^/]+\/evidencias\/[^/]+)|(?:servicios\/)?publicaciones\/[^/]+\/adjuntos\/[^/]+|cuenta\/perfil\/fotografia)\/?$/i.test(path);
 }
 export function createDownloadGate(max: number) {
   if (!Number.isSafeInteger(max)||max<1) throw new Error('Límite de descarga inválido');

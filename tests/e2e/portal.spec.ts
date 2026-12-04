@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './api-fixture';
 import AxeBuilder from '@axe-core/playwright';
 import { fixturePdf } from '../../scripts/datos-aceptacion-beta.mjs';
 test.beforeEach(async({page})=>{await page.route('**/api/publicaciones?*',r=>r.fulfill({json:[{id:'9007199254740993',tipo:'COMUNICADO',titulo:'Comunicado de prueba',contenido:'Texto de prueba sin datos reales.',fechaPublicacion:'2026-12-02T12:00:00Z'}]}));});

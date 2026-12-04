@@ -10,6 +10,7 @@ import { AccessRepository } from './packages/pk01-usuarios-seguridad/data/access
 export async function bootstrap(port = 3000, strictAcceptance = false) {
   // The guarded acceptance launcher has already validated explicit connections.
   if (!strictAcceptance) loadLocalEnvironment(__dirname);
+  if (!strictAcceptance) {delete process.env.DI_BETA_IMPORTACION_LOCAL;delete process.env.DI_BETA_ASISTENTE_DOCUMENTAL_LOCAL;delete process.env.DI_BETA_IA_GENERAL_LOCAL;delete process.env.DI_BETA_IA_MODELO_LOCAL;delete process.env.DI_BETA_GROQ_FREE;delete process.env.DI_BETA_GROQ_SYNTHETIC;delete process.env.DI_BETA_GROQ_KEY;}
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api');
   // Raw uploads only: regular JSON endpoints keep their original parser limit.

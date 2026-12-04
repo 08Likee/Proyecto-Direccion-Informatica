@@ -1,3 +1,9 @@
+import { runStabilization } from './estabilizacion-aceptacion-beta.mjs';
+import { runAnalysis } from './analisis-aceptacion-beta.mjs';
+import { runAssistantIsolation } from './asistente-aislamiento-r06.mjs';
+import { runAssistant } from './asistente-aceptacion-beta.mjs';
+import { runImport } from './importacion-aceptacion-beta.mjs';
+import { runSearch } from './busqueda-aceptacion-beta.mjs';
 // Guarded acceptance entry point. No .env fallback, data reload or migrations.
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -9,6 +15,11 @@ import { randomUUID } from 'node:crypto';
 import { runQuality } from './calidad-aceptacion-beta.mjs';
 import { createBackup } from './respaldo-aceptacion-beta.mjs';
 import { runFlows } from './flujos-aceptacion-beta.mjs';
+import { runAcademicRecords } from './antecedentes-aceptacion-beta.mjs';
+import { runEvents } from './eventos-aceptacion-beta.mjs';
+import { runPoa } from './poa-aceptacion-beta.mjs';
+import { runFaculty } from './docentes-aceptacion-beta.mjs';
+import { runProfiles } from './perfiles-aceptacion-beta.mjs';
 import { inventoryForClient, inventoryHasIssues } from './inventario-archivos-beta.mjs';
 const require=createRequire(new URL('../backend/package.json',import.meta.url));
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -91,19 +102,36 @@ async function safeDirectory(path,required=true){
  catch(e){if(required||e.code!=='ENOENT')throw e;}
 }
 async function run(){
- const mode=process.argv[2];if(process.argv.length!==3||!['start','status','inventory','regression','flows','quality','backup'].includes(mode))throw Error('Modo de aceptacion no valido');
+ const mode=process.argv[2];if(process.argv.length!==3||!['start','status','inventory','regression','flows','profiles','faculty','poa','events','records','search','imports','assistant','analysis','stabilize','quality','backup'].includes(mode))throw Error('Modo de aceptacion no valido');
  let phase='configuracion',security,portal,app;
  try{
   const config=acceptanceConfig(process.env,homedir());Object.assign(process.env,config.env);
   await safeDirectory(config.profile);await safeDirectory(join(config.profile,'.di-beta-archivos'),false);await safeDirectory(join(config.profile,'.di-beta-mail'),false);
-  console.log('Destino exigido: 127.0.0.1:5433 / direccion_informatica_pruebas; almacenamiento de aceptacion; canales externos desactivados.');
+  console.log('Destino exigido: 127.0.0.1:5433 / direccion_informatica_pruebas; almacenamiento de aceptacion; correo y push externos desactivados; IA externa solo con opt-in de prueba en start.');
   const {Client}=require('pg');const mk=key=>new Client({connectionString:config.env[key],connectionTimeoutMillis:5000,statement_timeout:15000,application_name:'di-beta25-'+mode});
   phase='conexion_portal';portal=mk('DATABASE_URL');await portal.connect();await verifyIdentity(portal,roles.DATABASE_URL);
   phase='conexion_seguridad';security=mk('SECURITY_DATABASE_URL');await security.connect();await verifyIdentity(security,roles.SECURITY_DATABASE_URL);
   if(mode==='start'||mode==='regression'||mode==='flows'||mode==='quality'||mode==='backup'){phase='migracion_026';await checkThemeMigration(security);}
+  if(mode==='profiles'||mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_026';await checkThemeMigration(security);phase='migracion_027';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU13_PERFILES_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 027'),{code:'MIGRACION_027_REQUERIDA'});}
+  if(mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_028';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU11_12_DOCENTES_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 028'),{code:'MIGRACION_028_REQUERIDA'});}
+  if(mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_029';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU10_POA_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 029'),{code:'MIGRACION_029_REQUERIDA'});}
+  if(mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_030';const {rows:[r]}=await security.query("SELECT count(*)::int AS n FROM seguridad.funcionalidad WHERE codigo_funcionalidad IN ('CU14_EVENTOS_BETA','CU15_AMBIENTES_BETA')");if(r?.n!==2)throw Object.assign(Error('Falta migracion 030'),{code:'MIGRACION_030_REQUERIDA'});}
+  if(mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_031';const {rows:[r]}=await security.query("SELECT count(*)::int AS n FROM seguridad.funcionalidad WHERE codigo_funcionalidad IN ('CU16_TITULACION_BETA','CU17_INVESTIGACION_BETA')");if(r?.n!==2)throw Object.assign(Error('Falta migracion 031'),{code:'MIGRACION_031_REQUERIDA'});}
+  if((mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))){phase='migracion_032';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU24_BUSQUEDA_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 032'),{code:'MIGRACION_032_REQUERIDA'});}
+  if(mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize'))||(mode==='start'&&process.env.DI_BETA_IMPORTACION_LOCAL==='1')){phase='migracion_033';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU30_IMPORTACION_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 033'),{code:'MIGRACION_033_REQUERIDA'});}
+  if((mode==='assistant'||(mode==='analysis'||mode==='stabilize'))){phase='migracion_034';const {rows:[r]}=await security.query("SELECT EXISTS(SELECT 1 FROM seguridad.funcionalidad WHERE codigo_funcionalidad='CU31_ASISTENTE_BETA') AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 034'),{code:'MIGRACION_034_REQUERIDA'});}
+  if((mode==='analysis'||mode==='stabilize')||(mode==='start'&&process.env.DI_BETA_ASISTENTE_DOCUMENTAL_LOCAL==='1')){phase='migracion_035';const {rows:[r]}=await security.query("SELECT to_regprocedure('asistencia.fn_adjunto_privado_cu31_beta(bigint,bigint,bigint,bigint,text,text,varchar,bigint,varchar)') IS NOT NULL AS lista");if(r?.lista!==true)throw Object.assign(Error('Falta migracion 035'),{code:'MIGRACION_035_REQUERIDA'});}
+  if((mode==='analysis'||mode==='stabilize')||(mode==='start'&&process.env.DI_BETA_ASISTENTE_DOCUMENTAL_LOCAL==='1')){phase='migracion_036';const {rows:[r]}=await security.query(`SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('asistencia.fn_adjunto_fuente_final()') AND p.prosecdef AND pg_get_userbyid(p.proowner)='di_pruebas_propietario' AND p.proconfig=ARRAY['search_path=pg_catalog'] AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')) AND NOT has_any_column_privilege(current_user,'asistencia.mensaje_archivo','SELECT,INSERT,UPDATE,REFERENCES') AND NOT has_table_privilege(current_user,'asistencia.mensaje_archivo','DELETE,TRUNCATE,TRIGGER') AS lista`);if(r?.lista!==true)throw Object.assign(Error('Falta corrección de permisos 036 o aislamiento no reconocido'),{code:'MIGRACION_036_REQUERIDA'});}
+  if(['start','records','search','assistant','analysis','stabilize'].includes(mode)){phase='migracion_037';const {rows:[r]}=await security.query(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='administrativo.antecedente_titulacion'::regclass AND conname='fk_titulacion_periodo_gestion_r03' AND convalidated AND contype='f') AND has_column_privilege(current_user,'administrativo.antecedente_titulacion','id_periodo_academico','UPDATE') AS lista`);if(r?.lista!==true)throw Object.assign(Error('Falta migracion 037'),{code:'MIGRACION_037_REQUERIDA'});}
+  if(['start','assistant','analysis','stabilize'].includes(mode)){phase='migracion_038';const {rows:[r]}=await security.query(`SELECT to_regclass('asistencia.aceptacion_condiciones') IS NOT NULL AND has_column_privilege(current_user,'asistencia.conversacion','titulo_conversacion','UPDATE') AND NOT has_column_privilege(current_user,'asistencia.conversacion','id_cuenta','UPDATE') AS lista`);if(r?.lista!==true)throw Object.assign(Error('Falta migracion 038'),{code:'MIGRACION_038_REQUERIDA'});}
+  if(['start','assistant','analysis','stabilize','flows'].includes(mode)){phase='migracion_039';const {rows:[r]}=await security.query(`SELECT EXISTS(SELECT 1 FROM seguridad.rol WHERE codigo_rol='CFG_ASISTENTE_BETA' AND tipo_rol='CONFIGURABLE' AND NOT es_protegido) AS lista`);if(r?.lista!==true)throw Object.assign(Error('Falta migracion 039'),{code:'MIGRACION_039_REQUERIDA'});}
+
+  if(mode==='analysis')process.env.DI_BETA_ASISTENTE_DOCUMENTAL_LOCAL='1';else if(mode!=='start')delete process.env.DI_BETA_ASISTENTE_DOCUMENTAL_LOCAL;
+  if(mode!=='start'){delete process.env.DI_BETA_GROQ_FREE;delete process.env.DI_BETA_GROQ_SYNTHETIC;delete process.env.DI_BETA_GROQ_KEY;process.env.DI_BETA_IA_GENERAL_LOCAL='0';delete process.env.DI_BETA_IA_MODELO_LOCAL;}
+  if(mode==='imports')process.env.DI_BETA_IMPORTACION_LOCAL='1';else if(mode!=='start')delete process.env.DI_BETA_IMPORTACION_LOCAL;
   phase='conteos';const {periods,summary,publicRows}=await readSummary(security,portal);
   const identified=fixturePeriods(periods)&&(summary.cuentas>0||summary.solicitudes>0||summary.publicaciones>0);
-  if(!identified){console.error('Carga B24 no identificada: faltan periodos o marcadores. No se recrearan datos.');if(mode==='start'||mode==='regression'||mode==='flows'||mode==='quality'||mode==='backup')throw Error('Carga B24 no identificada');if(mode==='status')process.exitCode=1;}
+  if(!identified){console.error('Carga B24 no identificada: faltan periodos o marcadores. No se recrearan datos.');if(mode==='start'||mode==='regression'||mode==='flows'||mode==='profiles'||mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||(mode==='analysis'||mode==='stabilize')))||mode==='quality'||mode==='backup')throw Error('Carga B24 no identificada');if(mode==='status')process.exitCode=1;}
   if(mode==='inventory'){
    phase='inventario';const report=await inventoryForClient(security,join(config.profile,'.di-beta-archivos'));console.log(JSON.stringify(report,null,2));if(inventoryHasIssues(report))process.exitCode=1;return;
   }
@@ -113,30 +141,40 @@ async function run(){
   if(mode==='backup'){
    phase='respaldo';await createBackup({security,portal,profile:config.profile,root,summary,periods,env:process.env});return;
   }
-  if(mode==='regression'||mode==='flows'||mode==='quality'){
+  if(mode==='stabilize'||mode==='regression'||mode==='flows'||mode==='profiles'||mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||mode==='analysis'))||mode==='quality'){
    phase='credenciales';const path=join(config.profile,'credenciales-beta24.txt');const st=await lstat(path);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>8192)throw Error('Archivo de credenciales no valido');
    const credentials=parseCredentials(await readFile(path,'utf8'));
    let directorCredentials;
-   if(mode==='flows'){
+   if(mode==='stabilize'||mode==='flows'||mode==='profiles'||mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||mode==='analysis'))){
     const correo=process.env.BETA_FLOW_DIRECTOR_EMAIL,contrasena=process.env.BETA_FLOW_DIRECTOR_PASSWORD;
     if(process.env.BETA_FLOW_CONFIRM!=='PROBAR-5433'||!correo||!contrasena)throw Error('Confirmacion y credenciales de Director requeridas');
     directorCredentials={correo,contrasena};delete process.env.BETA_FLOW_DIRECTOR_PASSWORD;delete process.env.BETA_FLOW_DIRECTOR_EMAIL;delete process.env.BETA_FLOW_CONFIRM;
    }
    const {verificarHash}=require(join(root,'backend','dist','packages','pk01-usuarios-seguridad','business','access.model.js'));
-   let valid=true;for(const c of credentials){const {rows:[r]}=await security.query('SELECT estado_cuenta estado,correo_verificado_en IS NOT NULL verificado,hash_contrasena hash FROM seguridad.cuenta_personal WHERE lower(btrim(correo_institucional))=$1',[c.correo]);const ok=r?.estado==='ACTIVA'&&r.verificado===true&&await verificarHash(c.contrasena,r.hash);console.log(`${c.correo}: credencial almacenada ${ok?'OK':'NO VALIDA'}`);valid&&=!!ok;}
+   let valid=true;for(const c of credentials){const {rows:[r]}=await security.query('SELECT estado_cuenta estado,correo_verificado_en IS NOT NULL verificado,hash_contrasena hash FROM seguridad.cuenta_personal WHERE lower(btrim(correo_institucional))=$1',[c.correo]);const ok=r?.estado==='ACTIVA'&&r.verificado===true&&await verificarHash(c.contrasena,r.hash);console.log(`${mode==='stabilize'?'Cuenta B24 '+(credentials.indexOf(c)+1):c.correo}: credencial almacenada ${ok?'OK':'NO VALIDA'}`);valid&&=!!ok;}
    if(!valid)throw Error('Las credenciales B24 no coinciden con el estado actual; no se intentara iniciar sesion');
    phase='api_temporal';const {bootstrap}=require(join(root,'backend','dist','main.js'));app=await bootstrap(0,true);const addr=app.getHttpServer().address();if(!addr||addr.address!=='127.0.0.1'||!addr.port)throw Error('API temporal no aislada');
    const call=async(path,method='GET',token,body,expected=200)=>{const response=await fetch(`http://127.0.0.1:${addr.port}/api/${path}`,{method,redirect:'error',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});if(response.status!==expected)throw Object.assign(Error('Respuesta API inesperada'),{code:`HTTP_${response.status}_ESPERADO_${expected}`});if(expected===200||expected===201)return response.json();await response.body?.cancel();return undefined;};
    if(mode==='quality'){
     phase='calidad_b30';await runQuality({call,credentials,publicRows,periods,report:async evidence=>{const name=`calidad-beta30-${randomUUID()}.json`;await writeFile(join(config.profile,name),JSON.stringify(evidence,null,2),{flag:'wx',mode:0o600});for(const scenario of evidence.escenarios){console.log(`${scenario.sesionesInternas} sesiones internas / ${scenario.visitantes} visitantes`);console.table(scenario.resultados);}console.log(`Evidencia B30: ${name}; errores de cierre: ${evidence.erroresCierre}`);}});console.log('CALIDAD API B30 OK');return;
    }
-   if(mode==='flows'){
-    phase='flujos_b29';
+   if(mode==='stabilize'||mode==='flows'||mode==='profiles'||mode==='faculty'||mode==='poa'||mode==='events'||mode==='records'||(mode==='search'||mode==='imports'||(mode==='assistant'||mode==='analysis'))){
+    phase=mode==='analysis'?'analisis_c2a09':mode==='assistant'?'asistente_c2a08':mode==='imports'?'importacion_c2a07':mode==='search'?'busqueda_c2a06':mode==='records'?'antecedentes_c2a05':mode==='events'?'eventos_c2a04':mode==='poa'?'poa_c2a03':mode==='faculty'?'docentes_c2a02':mode==='profiles'?'perfiles_c2a01':'flujos_b29';
     const binary=async(path,method,token,expected,upload)=>{
      const r=await fetch(`http://127.0.0.1:${addr.port}/api/${path}`,{method,redirect:'error',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(upload?{'Content-Type':'application/octet-stream',...upload.headers}:{})},...(upload?{body:upload.bytes}:{}),signal:AbortSignal.timeout(30000)});
      if(r.status!==expected)throw Object.assign(Error('Respuesta binaria inesperada'),{code:`HTTP_${r.status}_ESPERADO_${expected}`});
      if(expected===201)return r.json();if(expected===200){if(r.headers.get('content-type')?.split(';')[0]!=='application/octet-stream')throw Error('Tipo de descarga inesperado');return Buffer.from(await r.arrayBuffer());}await r.body?.cancel();
     };
+    if(mode==='stabilize'){phase='estabilizacion_c2r07';await runStabilization({call,binary,credentials,directorCredentials,security,inventory:()=>inventoryForClient(security,join(config.profile,'.di-beta-archivos')),report:async evidence=>{const name=`estabilizacion-c2r07-${randomUUID()}.json`;await writeFile(join(config.profile,name),JSON.stringify(evidence,null,2),{flag:'wx',mode:0o600});console.log(JSON.stringify({completado:evidence.completado,cuentasB24:evidence.cuentasB24,sesionesCreadas:evidence.sesionesCreadas,sesionesCerradas:evidence.sesionesCerradas,denegaciones:evidence.denegaciones,denegacionesPorCuenta:evidence.denegacionesPorCuenta,originalesConversacionales:evidence.originalesConversacionales,tareasImportacion:evidence.tareasImportacion,referenciasAntes:evidence.inventarioAntes.referencias,referenciasDespues:evidence.inventarioDespues.referencias,verificadasDespues:evidence.inventarioDespues.verificadas,inventarioEstable:evidence.inventarioEstable,archivosSinReferenciaConservados:evidence.archivosSinReferenciaConservados},null,2));console.log(`Evidencia R07: ${name}`);}});return;}
+    if(mode==='analysis'){await runAnalysis({call,binary,credentials,directorCredentials,security});return;}
+    if(mode==='assistant'){if(process.env.DI_BETA_R06_AISLAMIENTO==='1'){await runAssistantIsolation({call,credentials,directorCredentials});}else await runAssistant({call,credentials,directorCredentials,security});return;}
+    if(mode==='imports'){await runImport({call,binary,credentials,directorCredentials});return;}
+    if(mode==='search'){await runSearch({call,binary,credentials,directorCredentials});return;}
+    if(mode==='records'){await runAcademicRecords({call,binary,credentials,directorCredentials});return;}
+    if(mode==='events'){await runEvents({call,binary,credentials,directorCredentials});return;}
+    if(mode==='poa'){await runPoa({call,binary,credentials,directorCredentials});return;}
+    if(mode==='faculty'){await runFaculty({call,binary,credentials,directorCredentials,periods});return;}
+    if(mode==='profiles'){await runProfiles({call,binary,credentials,directorCredentials});return;}
     await runFlows({call,binary,profile:config.profile,credentials,periods,directorCredentials});return;
    }
    const covered=new Set();let passed=0;for(const c of credentials){phase='api_'+c.correo.split('@')[0];for(const k of await checkAccount(call,c,periods,passed===0))covered.add(k);passed++;console.log(`${c.correo}: inicio, perfil, permisos y cierre OK`);}

@@ -1,0 +1,2 @@
+export type CredentialLink={tipo:'ACTIVACION'|'RECUPERACION'|'VERIFICACION_CORREO';token:string};
+export function readCredentialLink(hash:string):CredentialLink|undefined{const p=new URLSearchParams(hash.slice(1));const tipo=p.get('flujo'),token=p.get('token');if((tipo==='ACTIVACION'||tipo==='RECUPERACION'||tipo==='VERIFICACION_CORREO')&&token&&/^[A-Za-z0-9_-]{43}$/.test(token))return {tipo,token};}

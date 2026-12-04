@@ -6,7 +6,7 @@ test('catálogo contiene los 34 casos únicos y siete paquetes',()=>{
  assert.equal(packages.flatMap(p=>p.cases).filter(c=>c[3]===1).length,12);
 });
 test('la consulta de cuentas exige director y permiso y el catálogo no es autorización',()=>{
- const empty={roles:[],permisos:[]};assert.deepEqual(visibleScreens(empty).map(s=>s.id),['profile','preferences','security']);assert.equal(canOpen('PK01',empty),false);
+ const empty={roles:[],permisos:[]};assert.deepEqual(visibleScreens(empty).map(s=>s.id),['profile','preferences','security']);assert.equal(canOpen('PK01',empty),true);
  assert.equal(canOpen('accounts',{roles:['DIRECTOR'],permisos:[]}),false);
  assert.equal(canOpen('accounts',{roles:[],permisos:['CU01_CONSULTAR_CUENTAS_BETA']}),false);
  assert.equal(canOpen('accounts',{roles:['DIRECTOR'],permisos:['CU01_CONSULTAR_CUENTAS_BETA']}),true);

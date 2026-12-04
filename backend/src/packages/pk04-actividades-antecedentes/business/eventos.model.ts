@@ -1,0 +1,32 @@
+import {createHash} from 'node:crypto';
+import {exacto,fechaValida,hashValido,idValido,objeto,texto} from '../../pk03-administrativa-docente/business/profesionales.model';
+// Catálogos técnicos provisionales; no identifican espacios de otras unidades.
+export const EVENTO={leer:'CU14_CONSULTAR_EVENTOS_BETA',gestionar:'CU14_GESTIONAR_EVENTOS_BETA',documentos:'CU14_DOCUMENTOS_EVENTOS_BETA'} as const;
+export const AMBIENTE={leer:'CU15_CONSULTAR_AMBIENTES_BETA',registrar:'CU15_REGISTRAR_SOLICITUD_BETA',resolver:'CU15_RESOLVER_SOLICITUD_BETA',documentos:'CU15_DOCUMENTOS_AMBIENTES_BETA'} as const;
+export const MODALIDADES=['PRESENCIAL','VIRTUAL','HIBRIDA'] as const;
+export const FUNCIONES_EVENTO=['RESPALDO','LISTADO_ASISTENCIA','CERTIFICADO','CARTA'] as const;
+export const FUNCIONES_AMBIENTE=['CARTA','ANTECEDENTE'] as const;
+export type Intervalo={inicio:string;fin:string};
+export type SolicitudEntrada=Intervalo&{ambiente:string;organizador:string;objeto:string};
+export type EventoEntrada={nombre:string;tipo:string;organizador:string;modalidad:string;previsto:Intervalo|null;real:Intervalo|null;cantidad:number|null;ambiente:string|null;reserva:string|null;expositores:string[]};
+export type Fuente={nombre:string;referencia:string;funcion:string};
+// Hora civil institucional, sin conversión implícita por zona del navegador o servidor.
+export function horaCivil(v:unknown):v is string {return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{6})?)?$/.test(v)&&fechaValida(v.slice(0,10));}
+export function intervalo(v:unknown):Intervalo|null {if(!objeto(v)||!exacto(v,['inicio','fin'])||!horaCivil(v.inicio)||!horaCivil(v.fin))return null;const normal=(x:string)=>x.length===16?x+':00.000000':x.length===19?x+'.000000':x;const inicio=normal(v.inicio),fin=normal(v.fin);return inicio<fin?{inicio,fin}:null;}
+export function solapa(a:Intervalo,b:Intervalo):boolean{const x=intervalo(a),y=intervalo(b);if(!x||!y)throw Error('Intervalo inválido');return x.inicio<y.fin&&x.fin>y.inicio;}
+export function datosSolicitud(v:unknown):SolicitudEntrada|null{if(!objeto(v)||!exacto(v,['ambiente','organizador','objeto','inicio','fin'])||!idValido(v.ambiente)||!texto(v.organizador,250)||!texto(v.objeto,500))return null;const i=intervalo({inicio:v.inicio,fin:v.fin});return i?{...i,ambiente:v.ambiente,organizador:v.organizador.trim(),objeto:v.objeto.trim()}:null;}
+export function fuente(v:unknown,funciones:readonly string[]):Fuente|null{if(!objeto(v)||!exacto(v,['nombre','referencia','funcion'])||!texto(v.nombre,160)||!texto(v.referencia,250)||typeof v.funcion!=='string'||!funciones.includes(v.funcion))return null;return {nombre:v.nombre.trim(),referencia:v.referencia.trim(),funcion:v.funcion};}
+const persona=(v:unknown):v is string=>texto(v,120)&&/^[\p{L}][\p{L}\p{M}]*(?:[ '\u2019-][\p{L}][\p{L}\p{M}]*)*$/u.test(v.trim());
+const cantidad=(v:unknown):v is number|null=>v===null||typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=2147483647;
+export function horaBolivia(ahora:Date):string{const p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(ahora);const x=(k:string)=>p.find(v=>v.type===k)!.value;return `${x('year')}-${x('month')}-${x('day')}T${x('hour')}:${x('minute')}:${x('second')}.${String(ahora.getUTCMilliseconds()).padStart(3,'0')}000`;}
+export function datosEvento(v:unknown,ahora=new Date()):EventoEntrada|null{
+ if(!objeto(v)||!exacto(v,['nombre','tipo','organizador','modalidad','previsto','real','cantidad','ambiente','reserva','expositores','cantidadListado'])||!texto(v.nombre,250)||!texto(v.tipo,50)||!texto(v.organizador,250)||typeof v.modalidad!=='string'||!(MODALIDADES as readonly string[]).includes(v.modalidad)||!cantidad(v.cantidad)||!cantidad(v.cantidadListado)||v.cantidad!==null&&v.cantidadListado!==null&&v.cantidad!==v.cantidadListado||!(v.ambiente===null||idValido(v.ambiente))||!(v.reserva===null||idValido(v.reserva))||!Array.isArray(v.expositores)||v.expositores.length>50||!v.expositores.every(persona))return null;
+ const previsto=intervalo(v.previsto),real=intervalo(v.real);if(v.previsto!==null&&!previsto||v.real!==null&&!real||!previsto&&!real||v.reserva&&!previsto||real&&real.fin>horaBolivia(ahora))return null;
+ const expositores=v.expositores.map(n=>n.trim());if(new Set(expositores.map(n=>n.toLocaleLowerCase('es'))).size!==expositores.length)return null;
+ // El conteo declarado de un listado es sólo contraste; no convierte inscripción en asistencia.
+ return {nombre:v.nombre.trim(),tipo:v.tipo.trim(),organizador:v.organizador.trim(),modalidad:v.modalidad,previsto,real,cantidad:v.cantidad,ambiente:v.ambiente,reserva:v.reserva,expositores};
+}
+export function discrepanciaEvento(e:EventoEntrada):boolean{return !!(e.previsto&&e.real&&(e.previsto.inicio!==e.real.inicio||e.previsto.fin!==e.real.fin));}
+export function versionRegistro<T>(datos:T,archivos:readonly string[]=[]):string{return createHash('sha256').update(JSON.stringify([datos,[...archivos].sort()])).digest('hex');}
+export function decisionAmbiente(v:unknown){if(!objeto(v)||!exacto(v,['resultado','fundamento','version','selloDisponibilidad','confirmado'])||v.confirmado!==true||!hashValido(v.version)||!(v.resultado==='ACEPTADO'||v.resultado==='RECHAZADO')||!(v.fundamento===null||texto(v.fundamento,1000))||v.resultado==='RECHAZADO'&&(v.fundamento===null||v.selloDisponibilidad!==null)||v.resultado==='ACEPTADO'&&!hashValido(v.selloDisponibilidad))return null;return {resultado:v.resultado,fundamento:v.fundamento===null?null:v.fundamento.trim(),version:v.version,selloDisponibilidad:v.selloDisponibilidad};}
+export function filtrosEvento(v:unknown){if(!objeto(v)||Object.keys(v).some(k=>!['tipo','modalidad','desde','hasta','gestion','pagina'].includes(k)))return null;const {tipo='',modalidad='',desde='',hasta='',gestion='',pagina='1'}=v;if(typeof tipo!=='string'||tipo!==''&&!texto(tipo,50)||typeof modalidad!=='string'||modalidad!==''&&!(MODALIDADES as readonly string[]).includes(modalidad)||typeof desde!=='string'||desde!==''&&!fechaValida(desde)||typeof hasta!=='string'||hasta!==''&&!fechaValida(hasta)||desde&&hasta&&desde>hasta||typeof gestion!=='string'||gestion!==''&&!/^[1-9]\d{3}$/.test(gestion)||typeof pagina!=='string'||!/^\d{1,3}$/.test(pagina)||+pagina<1||+pagina>500)return null;return {tipo:tipo.trim()||null,modalidad:modalidad||null,desde:desde||null,hasta:hasta||null,gestion:gestion?+gestion:null,pagina:+pagina};}

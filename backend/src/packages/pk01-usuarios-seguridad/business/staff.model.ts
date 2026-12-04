@@ -19,5 +19,13 @@ export function parseStaffChange(v:unknown):StaffChange|undefined {
  if(v.accion==='ESTADO'&&exact(v,['anterior','accion','estado','confirmar'])&&(v.estado==='ACTIVA'||v.estado==='INACTIVA')&&((anterior.estado==='ACTIVA'&&v.estado==='INACTIVA')||(anterior.estado==='INACTIVA'&&v.estado==='ACTIVA')))return {anterior,accion:v.accion,estado:v.estado};
  if(v.accion==='ROLES'&&exact(v,['anterior','accion','roles','confirmar'])&&roles(v.roles)&&!v.roles.includes('DIRECTOR')&&v.roles.length>0&&(anterior.estado==='ACTIVA'||anterior.estado==='PENDIENTE_ACTIVACION')&&!sameStaff(anterior,{...anterior,roles:v.roles}))return {anterior,accion:v.accion,roles:v.roles};
 }
-export type StaffRole={codigo:string;nombre:string;protegido:boolean;estado:string};
+export type StaffRole={codigo:string;nombre:string;protegido:boolean;estado:string;asistente?:boolean;soloAsistente?:boolean};
 export function assignableRoles(ids:readonly string[],catalog:readonly StaffRole[]){return ids.length>0&&ids.every(id=>catalog.some(r=>r.codigo===id&&!r.protegido&&r.estado==='ACTIVO'&&r.codigo!=='DIRECTOR'));}
+
+export const ASSISTANT_DEFAULT_ROLE='CFG_ASISTENTE_BETA';
+// Solo al alta: nunca al login, recuperación, reactivación o edición de asignaciones.
+export function initialStaffRoles(initial:string,catalog:readonly StaffRole[]):string[]|undefined {
+ if(initial===ASSISTANT_DEFAULT_ROLE||!assignableRoles([initial],catalog))return;
+ const grant=catalog.find(r=>r.codigo===ASSISTANT_DEFAULT_ROLE&&r.estado==='ACTIVO'&&!r.protegido&&r.soloAsistente===true);
+ return grant?[initial,grant.codigo]:[initial];
+}

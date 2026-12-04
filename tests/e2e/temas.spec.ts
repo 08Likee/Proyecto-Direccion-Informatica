@@ -1,4 +1,5 @@
-import {test,expect} from '@playwright/test';
+import {openWorkspaceScreen} from './workspace-navigation';
+import {test,expect} from './api-fixture';
 
 test('apariencias: colores efectivos, modo automático y preferencia pública conservada',async({page})=>{
  await page.addInitScript(()=>{if(!localStorage.getItem('di-public-theme-v2'))localStorage.setItem('di-public-theme','oscuro');});
@@ -25,8 +26,7 @@ test('apariencias: menú azul marino en claro y preferencia privada sincronizada
  await page.goto('/');await page.getByRole('button',{name:/Acceso institucional/}).click();
  await page.getByLabel('Correo institucional').fill(profile.correo);await page.getByLabel('Contraseña',{exact:true}).fill('credencial ficticia');await page.getByRole('button',{name:'Iniciar sesión'}).click();
  await expect(page.locator('.workspace-sidebar')).toHaveCSS('background-color','rgb(16, 38, 74)');
- const menu=page.getByRole('button',{name:'Menú',exact:true});if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();
- await page.getByRole('navigation',{name:'Navegación privada'}).getByRole('button',{name:'Preferencias personales',exact:true}).click();
+ await openWorkspaceScreen(page,'Preferencias personales');
  await page.getByLabel('Apariencia',{exact:true}).selectOption('azul-marino');await page.getByRole('button',{name:'Guardar preferencias'}).click();
  await expect(page.locator('html')).toHaveAttribute('data-theme','azul-marino');
  await expect(page.locator('.workspace-sidebar')).toHaveCSS('background-color','rgb(13, 32, 56)');

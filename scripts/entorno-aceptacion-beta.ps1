@@ -1,5 +1,5 @@
 # Windows acceptance launcher. Secrets only in this child process; never writes .env.
-param([Parameter(Mandatory=$true)][ValidateSet('start','stop','status','inventory','regression','flows','quality','backup')][string]$Mode)
+param([Parameter(Mandatory=$true)][ValidateSet('start','stop','status','inventory','regression','flows','profiles','faculty','poa','events','records','search','imports','assistant','analysis','stabilize','quality','backup')][string]$Mode)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -45,7 +45,7 @@ if ($Mode -ne 'status') { Assert-BackendStopped } else {
     $listener = @(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)
     if ($listener.Count) { Write-Host ('Puerto 3000 ocupado por PID: ' + (($listener.OwningProcess | Sort-Object -Unique) -join ', ')) } else { Write-Host 'Puerto 3000 libre.' }
 }
-if ($Mode -in @('start','inventory','regression','flows','quality','backup') -and -not (Test-Ready)) {
+if ($Mode -in @('start','inventory','regression','flows','profiles','faculty','poa','events','records','search','imports','assistant','analysis','stabilize','quality','backup') -and -not (Test-Ready)) {
     & $ctl -D $data status
     if ($LASTEXITCODE -ne 3) { throw 'Estado del cluster no permite iniciar; revise el registro postgresql.log.' }
     & $ctl -D $data -l $log -o '-p 5433 -h 127.0.0.1' -w start
@@ -73,13 +73,13 @@ try {
     $env:DI_BETA_SECURITY_MAIL = '0'
     $env:DI_BETA_PUSH = '0'
     $env:BETA_PUBLICAR_REGISTRO_UNIVERSITARIO = '0'
-    if ($Mode -in @('start','regression','flows','quality')) {
+    if ($Mode -in @('start','regression','flows','profiles','faculty','poa','events','records','search','imports','assistant','analysis','stabilize','quality')) {
         & npm.cmd run build -w backend
         if ($LASTEXITCODE -ne 0) { throw 'Compilacion backend fallida.' }
         Assert-BackendStopped
     }
-    if ($Mode -eq 'flows') {
-        Write-Host 'Se crearan 1 cuenta ficticia, 4 solicitudes y 1 publicacion de prueba; se conservaran historial y auditoria. No se enviara correo ni push real.'
+    if ($Mode -in @('flows','profiles','faculty','poa','events','records','search','imports','assistant','analysis','stabilize')) {
+        if ($Mode -eq 'stabilize') { Write-Host 'Se revisaran evidencias ficticias existentes, sesiones, permisos e inventario. Sin nuevas altas institucionales, carga documental ni IA.' } elseif ($Mode -eq 'analysis') { Write-Host 'Se creara una conversacion ficticia con analisis de documentos locales de prueba y conteos autorizados. Sin proveedor IA ni escrituras institucionales.' } elseif ($Mode -eq 'assistant') { Write-Host 'Se crearan conversaciones ficticias para verificar titularidad, mensajes y fuentes existentes. Sin proveedor IA ni escrituras institucionales.' } elseif ($Mode -eq 'imports') { Write-Host 'Se crearan tareas y una investigacion ficticia, se corregira solo ese registro y se conservaran fuentes y resultados. No se enviaran mensajes externos.' } elseif ($Mode -eq 'search') { Write-Host 'Se consultaran registros ficticios existentes. Solo sesiones y auditoria; sin altas institucionales ni mensajes externos.' } elseif ($Mode -eq 'records') { Write-Host 'Se crearan 2 antecedentes de titulacion y 1 investigacion con autores ficticios, en plan C2A05 marcado. Se conservaran las evidencias; sin mensajes externos.' } elseif ($Mode -eq 'events') { Write-Host 'Se crearan solicitudes, reservas y eventos ficticios solo en dos ambientes C2A04 marcados. No se enviaran mensajes externos.' } elseif ($Mode -eq 'poa') { Write-Host 'Se creara 1 POA de gestion ficticia no utilizada (1880-1900), 1 actividad, 2 seguimientos y evidencias; no se enviaran mensajes externos.' } elseif ($Mode -eq 'faculty') { Write-Host 'Se crearan 1 perfil, 3 registros docentes, CV y respaldos e invitacion ficticia. Se conservara la evidencia; no se enviaran mensajes externos.' } elseif ($Mode -eq 'profiles') { Write-Host 'Se creara 1 perfil profesional ficticio, 2 CV digitales y 1 referencia fisica; se archivara el perfil conservando antecedentes.' } else { Write-Host 'Se crearan 1 cuenta ficticia, 4 solicitudes y 1 publicacion de prueba; se conservaran historial y auditoria. No se enviara correo ni push real.' }
         if ((Read-Host 'Escriba PROBAR-5433 para confirmar') -cne 'PROBAR-5433') { throw 'Prueba de escritura cancelada.' }
         $env:BETA_FLOW_CONFIRM = 'PROBAR-5433'
         $env:BETA_FLOW_DIRECTOR_EMAIL = Read-Host 'Correo del Director vigente de aceptacion'
@@ -106,9 +106,16 @@ try {
         try { $env:BETA_BACKUP_PASSWORD = [System.Net.NetworkCredential]::new('', $secret).Password } finally { $secret.Dispose(); Remove-Variable secret -ErrorAction SilentlyContinue }
         Assert-BackendStopped
     }
+    # Read saved Groq key only for normal acceptance start; never for tests or inventory.
+    if ($Mode -eq 'start' -and $env:DI_BETA_GROQ_OFF -ne '1' -and -not $env:DI_BETA_GROQ_KEY) {
+        & (Join-Path $PSScriptRoot 'configuracion-groq-beta.ps1') -Action load
+    }
+    if ($Mode -ne 'start' -or $env:DI_BETA_GROQ_OFF -eq '1') {
+        Remove-Item Env:DI_BETA_GROQ_KEY,Env:DI_BETA_GROQ_FREE,Env:DI_BETA_GROQ_SYNTHETIC -ErrorAction SilentlyContinue
+    }
     & node --experimental-strip-types scripts/entorno-aceptacion-beta.mjs $Mode
     $result = $LASTEXITCODE
     if ($result -ne 0) { exit $result }
 } finally {
-    Remove-Item Env:DATABASE_URL,Env:SECURITY_DATABASE_URL,Env:BETA_FLOW_DIRECTOR_EMAIL,Env:BETA_FLOW_DIRECTOR_PASSWORD,Env:BETA_FLOW_CONFIRM,Env:BETA_BACKUP_DEST,Env:BETA_BACKUP_CONFIRM,Env:BETA_BACKUP_PGBIN,Env:BETA_BACKUP_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:DI_BETA_GROQ_KEY,Env:DI_BETA_GROQ_FREE,Env:DI_BETA_GROQ_SYNTHETIC,Env:DATABASE_URL,Env:SECURITY_DATABASE_URL,Env:BETA_FLOW_DIRECTOR_EMAIL,Env:BETA_FLOW_DIRECTOR_PASSWORD,Env:BETA_FLOW_CONFIRM,Env:BETA_BACKUP_DEST,Env:BETA_BACKUP_CONFIRM,Env:BETA_BACKUP_PGBIN,Env:BETA_BACKUP_PASSWORD -ErrorAction SilentlyContinue
 }

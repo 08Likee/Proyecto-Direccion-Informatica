@@ -7,7 +7,7 @@ import type { InvitationType } from '../business/invitation.model';
 import type { AuditFilters, AuditScope } from '../business/audit.model';
 
 export interface Cuenta extends QueryResultRow { id: string; correo: string; hash: string | null; estado: string; verificado: boolean; }
-export interface Perfil extends QueryResultRow { id: string; nombreCompleto: string; nombreVisible: string; correo: string; identificador: string; idioma: 'es'|'en'; tema: 'CLARO'|'OSCURO'|'AZUL_MARINO'|'AUTOMATICO'; roles: string[]; permisos: string[]; }
+export interface Perfil extends QueryResultRow { id: string; nombreCompleto: string; nombreVisible: string; correo: string; identificador: string; idioma: 'es'|'en'; tema: 'CLARO'|'OSCURO'|'AZUL_MARINO'|'AUTOMATICO'; roles: string[]; nombresRoles?:Record<string,string>; permisos: string[]; }
 @Injectable()
 export class AccessRepository implements OnModuleDestroy {
   private readonly pool?: Pool;
@@ -49,6 +49,7 @@ export class AccessRepository implements OnModuleDestroy {
   async perfil(c:PoolClient, hash:string):Promise<Perfil|undefined> {
     return (await c.query<Perfil>(`SELECT c.id_cuenta::text id,c.nombre_completo "nombreCompleto",c.nombre_visible "nombreVisible",c.correo_institucional correo,c.identificador_personal identificador,c.idioma_preferido idioma,c.tema_preferido tema,
       ARRAY(SELECT DISTINCT r.codigo_rol FROM seguridad.asignacion_rol a JOIN seguridad.rol r USING(id_rol) WHERE a.id_cuenta=c.id_cuenta AND a.fecha_inicio<=clock_timestamp() AND (a.fecha_fin IS NULL OR a.fecha_fin>clock_timestamp()) AND r.estado_rol='ACTIVO' ORDER BY r.codigo_rol) roles,
+      COALESCE((SELECT jsonb_object_agg(q.codigo_rol,q.nombre) FROM (SELECT DISTINCT r.codigo_rol,r.nombre FROM seguridad.asignacion_rol a JOIN seguridad.rol r USING(id_rol) WHERE a.id_cuenta=c.id_cuenta AND a.fecha_inicio<=clock_timestamp() AND (a.fecha_fin IS NULL OR a.fecha_fin>clock_timestamp()) AND r.estado_rol='ACTIVO') q),'{}'::jsonb) "nombresRoles",
       ARRAY(SELECT DISTINCT p.codigo_permiso FROM seguridad.asignacion_rol a JOIN seguridad.rol r USING(id_rol) JOIN seguridad.rol_permiso rp USING(id_rol) JOIN seguridad.permiso p USING(id_permiso) WHERE a.id_cuenta=c.id_cuenta AND a.fecha_inicio<=clock_timestamp() AND (a.fecha_fin IS NULL OR a.fecha_fin>clock_timestamp()) AND r.estado_rol='ACTIVO' AND p.disponible AND (NOT p.reservado_director OR r.codigo_rol='DIRECTOR') ORDER BY p.codigo_permiso) permisos
       FROM seguridad.sesion_usuario s JOIN seguridad.cuenta_personal c USING(id_cuenta) WHERE s.hash_identificador_sesion=$1 AND s.fecha_cierre IS NULL AND s.fecha_revocacion IS NULL AND s.fecha_expiracion>clock_timestamp() AND c.estado_cuenta='ACTIVA' AND c.correo_verificado_en IS NOT NULL`,[hash])).rows[0];
   }
@@ -128,7 +129,7 @@ export class AccessRepository implements OnModuleDestroy {
       FROM seguridad.cuenta_personal cp WHERE cp.id_cuenta=$1::bigint`,[id])).rows[0];
   }
   async staffRoles(c:PoolClient) {
-    return (await c.query<{codigo:string;nombre:string;protegido:boolean;estado:string}>(`SELECT codigo_rol codigo,nombre,es_protegido protegido,estado_rol estado FROM seguridad.rol ORDER BY nombre,codigo_rol`)).rows;
+    return (await c.query<{codigo:string;nombre:string;protegido:boolean;estado:string;asistente:boolean;soloAsistente:boolean}>(`SELECT r.codigo_rol codigo,r.nombre,r.es_protegido protegido,r.estado_rol estado, EXISTS(SELECT 1 FROM seguridad.rol_permiso rp JOIN seguridad.permiso p USING(id_permiso) WHERE rp.id_rol=r.id_rol AND p.codigo_permiso='CU31_USAR_ASISTENTE_BETA' AND p.disponible AND NOT p.reservado_director) asistente, (SELECT count(*)=1 AND bool_and(p.codigo_permiso='CU31_USAR_ASISTENTE_BETA' AND p.disponible AND NOT p.reservado_director) FROM seguridad.rol_permiso rp JOIN seguridad.permiso p USING(id_permiso) WHERE rp.id_rol=r.id_rol) "soloAsistente" FROM seguridad.rol r ORDER BY r.nombre,r.codigo_rol`)).rows;
   }
   async staffIdentifier(c:PoolClient,id:string,identificador:string){
     await c.query(`UPDATE seguridad.cuenta_personal SET identificador_personal=$2 WHERE id_cuenta=$1::bigint`,[id,identificador]);
@@ -145,9 +146,9 @@ export class AccessRepository implements OnModuleDestroy {
     if(result.rowCount!==1)throw new Error('Catálogo de administración no configurado');
   }
 
-  async createStaff(c:PoolClient,data:{nombre:string;correo:string;identificador:string;rol:string}){
+  async createStaff(c:PoolClient,data:{nombre:string;correo:string;identificador:string;rol:string},roles:string[]){
     const r=await c.query<{id:string}>(`INSERT INTO seguridad.cuenta_personal(nombre_completo,nombre_visible,correo_institucional,identificador_personal,estado_cuenta,idioma_preferido,tema_preferido,fecha_creacion) VALUES($1,$1,$2,$3,'PENDIENTE_ACTIVACION','es','AUTOMATICO',clock_timestamp()) RETURNING id_cuenta::text id`,[data.nombre,data.correo,data.identificador]);
-    const id=r.rows[0].id;await this.staffAssignments(c,id,[data.rol]);return id;
+    const id=r.rows[0].id;await this.staffAssignments(c,id,roles);return id;
   }
   async invitationAccount(c:PoolClient,where:'id'|'correo',value:string){
     return (await c.query<{id:string;correo:string;estado:string;verificado:boolean}>(`SELECT id_cuenta::text id,correo_institucional correo,estado_cuenta estado,correo_verificado_en IS NOT NULL verificado FROM seguridad.cuenta_personal WHERE ${where==='id'?'id_cuenta=$1::bigint':'lower(btrim(correo_institucional))=$1'}`,[value])).rows[0];

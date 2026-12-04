@@ -1,0 +1,23 @@
+# Ciclo 2 — R06.1a: experiencia conversacional, primera parte
+
+Base: R06 y las correcciones R04/R05 aplicadas. Aceptación manual R06 informada: 17/18. No equivale a cierre técnico de R06. No se modifica el SQL integrado ni los permisos.
+
+## Configuración persistente de Groq Free
+
+`npm run beta:groq:configure` solicita UNA vez la confirmación Free y clave mediante SecureString. Windows Export-Clixml usa DPAPI; archivo fuera del repositorio y del almacenamiento documental: `%LOCALAPPDATA%\DI_Beta_Groq_Free\free-key-v1.xml`. Solo el mismo usuario de Windows y equipo puede descifrarlo. No editar ni compartir este archivo. No se guardan contraseñas PostgreSQL. `beta:start` carga la configuración solo en start y antes del proceso Node; se conservan las comprobaciones de identidad 5433 y las cuotas del proveedor. Las demás modalidades no reciben la clave. Para detener el uso de Groq sin borrar la configuración: `$env:DI_BETA_GROQ_OFF='1'` antes de `npm run beta:start`; luego retirar esa variable. Para retirar configuración: `npm run beta:groq:remove`; para rotar, configure nuevamente. Borrar la copia no revoca la clave en Groq. El antiguo `beta:groq` permanece como arranque explícito temporal. La organización debe permanecer Free, sin método de pago, y usar solo datos ficticios. El programa no verifica facturación ni configura compras.
+
+## Cambios de interfaz
+
+Enviar confirma el mensaje revisado, sin casilla redundante; se conserva el modo seleccionado después del turno. Se mantienen por ahora los consentimientos específicos para transferir cada mensaje general o audio a Groq, el permiso de micrófono, la edición del texto transcrito y la revisión documental. La lista flotante usa la misma API propia paginada y el mismo diálogo, sin crear conversaciones automáticamente. La presentación general interpreta un subconjunto acotado de Markdown con React, sin HTML, enlaces activos, imágenes externas ni ejecución de código. Diagrama simple permitido: bloque `diagram` con una sola línea `Clase A | relación | Clase B` y etiquetas de hasta 32 caracteres; otros formatos se muestran como código literal. No se modifica el texto original persistido, ni se vuelve a consultar al modelo para formatearlo. Fuentes y mensajes institucionales no pasan por el renderizador. No se añaden dependencias.
+
+## Pendientes de R06.1 (no implementados por este patch)
+
+El consentimiento persistente debe verificarse en el servidor, no mediante localStorage ni una bandera del cliente. Propuesta de diseño para revisión antes de migrar: tabla `asistencia.aceptacion_condiciones` con FK `id_cuenta` a `seguridad.cuenta_personal`, `version_condiciones` (identificador de versión), `fecha_aceptacion` TIMESTAMPTZ, `fecha_revocacion` TIMESTAMPTZ opcional. Para conservar reaceptaciones, identificar cada aceptación mediante PK propia y restringir a una vigente por cuenta y versión mediante índice único parcial. Consentimiento de transferencia de audio explícitamente distinguible; revocación y cambio de versión invalidan el uso. Se necesita definir política de conservación y el acceso mínimo por funciones; no borrar historiales, no asumir aceptación de cuentas existentes. El servidor verifica permiso y condiciones vigentes antes de uso y después de operaciones externas; el usuario podrá revocar. Al implementarlo, transcribir automáticamente al terminar captura solo si aceptación correspondiente vigente, sin autosend del mensaje. Mantener autorización externa actual hasta ese momento.
+
+Títulos: existe `asistencia.conversacion.titulo_conversacion` TEXT NOT NULL. Implementar en el siguiente tramo actualización contextual por titular con versión/título anterior, función estrecha y auditoría sin contenido de títulos, no GRANT UPDATE amplio. Títulos iniciales genéricos y edición manual; no derivar nombres de registros institucionales o turnos ocultos. Se propone un máximo de 100 caracteres, sin caracteres de control. No requiere columna nueva. Consolidar cambios de DB en una migración después de revisar el diseño.
+
+R06.2 y R06.3 se mantienen separados. R07 no iniciado. No se cambia el permiso CU31 ni la navegación en R06.1a.
+
+## Verificación
+
+369 pruebas de código ejecutadas localmente y ambos typechecks superados. 98 ejecuciones Playwright enumeradas (2 más); navegador real y compilación frontend pendientes en Windows, así como configuración DPAPI real y Groq real tras la corrección. No se ha conectado PostgreSQL ni Groq desde este entorno. Probar en Windows `npm test`, `npm run typecheck`, `npm run build`, `npm run test:bundle`, `npm run test:e2e -- tests/e2e/asistente-c2r05.spec.ts` (16), `npm run test:e2e` (98). No hay migraciones en este tramo.

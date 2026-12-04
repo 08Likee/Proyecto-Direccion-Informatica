@@ -10,7 +10,7 @@ import { bearer, cambioCredencial, crearHash, correoValido, credencialValida, id
 import { accountFilters, canReadAccounts } from './access.model';
 import { auditFilters, auditId, canReadAudit, auditScopes } from './audit.model';
 import { canAdminRoles, parseRoleCreate, parseRolePermissions, roleId, samePermissions, allowedPermissions, editableRole } from './roles.model';
-import { canWriteStaff, staffId, parseStaffChange, sameStaff, assignableRoles, ROLE_WRITE } from './staff.model';
+import { canWriteStaff, staffId, parseStaffChange, sameStaff, assignableRoles, initialStaffRoles, ROLE_WRITE } from './staff.model';
 import { parseNewStaff, confirmed, parseRecovery, parseRedemption, invitationSeconds, type InvitationType } from './invitation.model';
 import { securityMailAvailable, deliverSecurityMail, type SecurityDelivery } from '../../../infrastructure/mail/security-mail';
 @Injectable()
@@ -49,6 +49,7 @@ export class AccessService {
   private hash(header:unknown){const token=bearer(header);if(!token)throw new UnauthorizedException('Sesión no válida');return tokenHash(token);}
   private async own<T>(header:unknown, fn:(c:PoolClient,p:Perfil,hash:string)=>Promise<T>):Promise<T>{const hash=this.hash(header);return this.tx(async c=>{const p=await this.repo.perfil(c,hash);if(!p)throw new UnauthorizedException('Sesión no válida');return fn(c,p,hash);});}
   // Contrato transversal: autorización efectiva y operación atómica bajo el cerrojo M01.
+  withPermissionContext<T>(header:unknown,required:string,work:(c:PoolClient,actor:string,permisos:readonly string[])=>Promise<T>):Promise<T>{return this.own(header,async(c,p)=>{if(!p.permisos.includes(required))throw new ForbiddenException('Operación no autorizada');return work(c,p.id,p.permisos);});}
   withPermission<T>(header:unknown,required:readonly string[],work:(c:PoolClient,actor:string)=>Promise<T>):Promise<T>{return this.own(header,async(c,p)=>{if(!required.length||!required.every(code=>p.permisos.includes(code)))throw new ForbiddenException('Operación no autorizada');return work(c,p.id);});}
   perfil(header:unknown){return this.own(header,async(_c,p)=>p);}
   cerrar(header:unknown){return this.own(header,async(c,p,hash)=>{await this.repo.cerrar(c,hash);await this.repo.auditar(c,'CIERRE_SESION','EXITOSO',p.id);return {cerrada:true};});}
@@ -186,10 +187,10 @@ export class AccessService {
       if(!canWriteStaff(p))throw new ForbiddenException('Operación no autorizada');
       const data=parseNewStaff(body);if(!data)throw new BadRequestException('Datos de alta no válidos');
       if(!securityMailAvailable())throw new ServiceUnavailableException('Canal de seguridad no configurado');
-      if(!assignableRoles([data.rol],await this.repo.staffRoles(c)))throw new BadRequestException('Rol no asignable');
-      let id:string;try{id=await this.repo.createStaff(c,data);}catch(e){if((e as {code?:string})?.code==='23505')throw new ConflictException('Correo o identificador ya registrado');throw e;}
+      const roles=initialStaffRoles(data.rol,await this.repo.staffRoles(c));if(!roles)throw new BadRequestException('Rol inicial no asignable');
+      let id:string;try{id=await this.repo.createStaff(c,data,roles);}catch(e){if((e as {code?:string})?.code==='23505')throw new ConflictException('Correo o identificador ya registrado');throw e;}
       const token=nuevoToken();await this.repo.issueInvitation(c,id,data.correo,'ACTIVACION',tokenHash(token),invitationSeconds('ACTIVACION'));
-      await this.repo.auditStaff(c,p.id,id,'CREAR_CUENTA',null,{...data,estado:'PENDIENTE_ACTIVACION'});
+      await this.repo.auditStaff(c,p.id,id,'CREAR_CUENTA',null,{...data,roles,estado:'PENDIENTE_ACTIVACION'});
       return {id,correo:data.correo,token,actor:p.id};
     }).then(async r=>({id:r.id,estado:'PENDIENTE_ACTIVACION',invitacion:await this.deliverInvitation(r.id,r.correo,'ACTIVACION',r.token,r.actor)}));
   }

@@ -1,4 +1,5 @@
-import {test,expect} from '@playwright/test';
+import {openWorkspaceScreen} from './workspace-navigation';
+import {test,expect} from './api-fixture';
 import type {Page} from '@playwright/test';
 const base={id:'1',nombreCompleto:'Persona Ficticia',nombreVisible:'Persona',correo:'ux@example.invalid',identificador:'TEST-UX',idioma:'es',tema:'CLARO',roles:['PERSONAL_APOYO'],permisos:[] as string[]};
 async function login(page:Page,profile=base){
@@ -9,7 +10,7 @@ async function login(page:Page,profile=base){
  await page.getByRole('button',{name:'Iniciar sesión'}).click();
  await expect(page.locator('.workspace-toolbar')).toBeVisible();
 }
-async function navigate(page:Page,name:string){const menu=page.getByRole('button',{name:'Menú',exact:true});if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();await page.getByRole('navigation',{name:'Navegación privada'}).getByRole('button',{name,exact:true}).click();}
+async function navigate(page:Page,name:string){await openWorkspaceScreen(page,name);}
 test('accesos rápidos persisten preferencias y mantienen la barra sin desbordamiento',async({page})=>{
  let saved={...base};let calls=0;
  await page.route('**/api/cuenta/preferencias',r=>{const body=r.request().postDataJSON();calls++;saved={...saved,...body};return r.fulfill({json:saved});});
